@@ -11,12 +11,12 @@ This repository stays private until Richard approves a public release. Do not pu
 ## Features
 
 - **KDBX 4 vault.** Argon2id key derivation, AES-256 or ChaCha20, authenticated headers, auto-lock, and clipboard auto-clear. KeePassXC opens vaults this app writes.
-- **Credential types.** Logins, TOTP/2FA, passkeys, notes, Wi-Fi and system secrets, SSH keys, custom fields, tags, and folders.
+- **Credential types.** Logins, TOTP/2FA, passkeys, payment cards, notes, Wi-Fi and system secrets, SSH keys, custom fields, tags, and folders.
 - **Search, health, generator.** Weak and reused password audit plus a password and passphrase generator.
-- **Importers.** Chrome/Brave/Chromium CSV, Bitwarden JSON/CSV, 1Password CSV, and KeePass KDBX.
+- **Importers.** Chrome and other Chromium CSV or profile discovery, Firefox CSV or profile discovery, Bitwarden JSON/CSV, 1Password CSV/1PIF/JSON, KeePass KDBX, and payment card exports from Google, Apple, Bitwarden, and 1Password.
 - **Secret Service.** The daemon implements `org.freedesktop.secrets` so desktop apps and Wi-Fi secrets use this vault instead of KWallet.
 - **PAM unlock.** A login helper unlocks the vault when the login password matches.
-- **Browsers.** One Manifest V3 extension for Brave, Chrome, Chromium, and CyberSurf, with autofill, capture, TOTP copy, and a generator.
+- **Browsers.** Manifest V3 extensions for Chromium browsers and Firefox, with autofill, capture, TOTP copy, and a generator. Settings can replace the default browser password manager when those browsers are installed.
 - **Flatpak bridge.** Flatpak browsers talk to the host daemon through an authenticated Unix-socket bridge. The design opens no unauthenticated localhost port.
 - **LAN sync.** PC-to-phone sync uses mDNS or local discovery, QR or 6-digit PIN pairing, TLS 1.3, and entry-level merge.
 

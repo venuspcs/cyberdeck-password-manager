@@ -53,9 +53,10 @@ class HealthReport:
 
 
 def audit_entries(entries: list[Entry]) -> HealthReport:
-    report = HealthReport(total=len(entries))
+    scored = [entry for entry in entries if entry.entry_type != "card"]
+    report = HealthReport(total=len(scored))
     by_password: dict[str, list[Entry]] = defaultdict(list)
-    for entry in entries:
+    for entry in scored:
         if entry.password:
             by_password[entry.password].append(entry)
         label = strength_label(entry.password) if entry.password else "Weak"

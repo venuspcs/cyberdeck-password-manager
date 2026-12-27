@@ -14,11 +14,21 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from cyberdeck_passwords.browser_integration import (
+    apply_browser_integration,
+    detect_installed_browsers,
+    policy_status,
+    write_user_policies,
+)
+from cyberdeck_passwords.gui.file_dialog import PATH_FIELDS, choose_path
+from cyberdeck_passwords.gui.theme import theme_toggle_label, theme_toggle_tooltip
 from cyberdeck_passwords.paths import default_vault_path, settings_path
+from cyberdeck_passwords.vault.browser_profiles import discover_browser_profiles, import_from_profile
+from cyberdeck_passwords.vault.cards import CARD_GROUP, card_from_entry, entry_from_card, mask_card_number
 from cyberdeck_passwords.vault.clipboard import copy_text
 from cyberdeck_passwords.vault.generator import GeneratorOptions, generate_password, strength_label
-from cyberdeck_passwords.vault.importers import detect_and_import, merge_imported
-from cyberdeck_passwords.vault.kdbx import Database, Entry, _new_uuid, iter_entries
+from cyberdeck_passwords.vault.importers import import_path, merge_imported
+from cyberdeck_passwords.vault.kdbx import Entry, _new_uuid
 from cyberdeck_passwords.vault.store import Vault, VaultError
 from cyberdeck_passwords.vault.totp import totp_from_entry_secret
 from cyberdeck_passwords.version import APP_NAME, VERSION
@@ -87,11 +97,18 @@ def system_prefers_dark() -> bool:
 
 
 class PasswordApp(Gtk.Application):
-    def __init__(self, demo: bool = False, theme: str | None = None, compact: bool = False) -> None:
+    def __init__(
+        self,
+        demo: bool = False,
+        theme: str | None = None,
+        compact: bool = False,
+        page: str | None = None,
+    ) -> None:
         super().__init__(application_id="org.cyberdeck.PasswordManager", flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.demo = demo
         self.force_theme = theme
         self.compact = compact
+        self.start_page = page or "vault"
         self.settings = load_settings()
         self.vault = Vault(default_vault_path() if not demo else Path("/tmp/cyberdeck-passwords-demo.kdbx"))
         self.selected: Entry | None = None
@@ -105,7 +122,7 @@ class PasswordApp(Gtk.Application):
         self.window.add_css_class("cdpw")
         if self.compact:
             self.window.add_css_class("compact")
-        self.window.set_default_size(480 if self.compact else 1100, 900 if self.compact else 800)
+        self.window.set_default_size(480 if self.compact else 1100, 900 if self.compact else 860)
         self._apply_theme()
         if self.vault.path.exists() and self.vault.locked and not self.demo:
             self._show_unlock()
@@ -133,8 +150,19 @@ class PasswordApp(Gtk.Application):
             Entry(uuid=_new_uuid(), title="Home Wi-Fi", username="", password="cedar-lantern-frost", entry_type="wifi"),
             Entry(uuid=_new_uuid(), title="Git SSH", username="git", password="", notes="ed25519 key stored as attachment", entry_type="ssh"),
             Entry(uuid=_new_uuid(), title="Recovery notes", notes="Offline recovery codes live in this note.", entry_type="note"),
+            entry_from_card(
+                nickname="Navy Visa",
+                cardholder="Alex Navy",
+                number="4111111111111111",
+                exp_month="12",
+                exp_year="2029",
+                cvv="123",
+                brand="Visa",
+                billing_address="1 Harbor Way",
+                notes="Demo payment card",
+            ),
         ]
-        folders = {"login": "Logins", "wifi": "Wi-Fi", "ssh": "SSH", "note": "Notes"}
+        folders = {"login": "Logins", "wifi": "Wi-Fi", "ssh": "SSH", "note": "Notes", "card": CARD_GROUP}
         for entry in samples:
             self.vault.add_entry(entry, folder=folders.get(entry.entry_type, "Logins"))
 
@@ -159,6 +187,15 @@ class PasswordApp(Gtk.Application):
         gtk_settings = Gtk.Settings.get_default()
         if gtk_settings is not None:
             gtk_settings.set_property("gtk-application-prefer-dark-theme", self._theme_name() == "dark")
+        self._refresh_theme_button()
+
+    def _refresh_theme_button(self) -> None:
+        btn = getattr(self, "theme_btn", None)
+        if btn is None:
+            return
+        current = self._theme_name()
+        btn.set_label(theme_toggle_label(current))
+        btn.set_tooltip_text(theme_toggle_tooltip(current))
 
     def _clear(self) -> Gtk.Box:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -263,9 +300,12 @@ class PasswordApp(Gtk.Application):
         lock_btn = Gtk.Button(label="Lock")
         lock_btn.add_css_class("secondary")
         lock_btn.connect("clicked", lambda *_: self._lock())
-        theme_btn = Gtk.Button(label="Theme")
+        theme_btn = Gtk.Button(label=theme_toggle_label(self._theme_name()))
         theme_btn.add_css_class("secondary")
+        theme_btn.set_tooltip_text(theme_toggle_tooltip(self._theme_name()))
+        theme_btn.set_hexpand(False)
         theme_btn.connect("clicked", lambda *_: self._cycle_theme())
+        self.theme_btn = theme_btn
         if self.compact:
             toolbar.append(brand)
             tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -287,6 +327,7 @@ class PasswordApp(Gtk.Application):
             ("vault", "Vault"),
             ("generator", "Generator"),
             ("health", "Health"),
+            ("cards", "Payment Cards"),
             ("import", "Import"),
             ("sync", "Sync"),
             ("settings", "Settings"),
@@ -320,6 +361,7 @@ class PasswordApp(Gtk.Application):
         self.stack.add_named(self._page_vault(), "vault")
         self.stack.add_named(self._page_generator(), "generator")
         self.stack.add_named(self._page_health(), "health")
+        self.stack.add_named(self._page_cards(), "cards")
         self.stack.add_named(self._page_import(), "import")
         self.stack.add_named(self._page_sync(), "sync")
         self.stack.add_named(self._page_settings(), "settings")
@@ -336,7 +378,7 @@ class PasswordApp(Gtk.Application):
         footer.append(spacer)
         footer.append(self._why_button())
         root.append(footer)
-        self._show_page("vault")
+        self._show_page(self.start_page if self.start_page in self.nav_buttons else "vault")
         self._refresh_list()
         first = self.listbox.get_row_at_index(0)
         if first is not None:
@@ -351,6 +393,15 @@ class PasswordApp(Gtk.Application):
                 btn.remove_css_class("active")
         if name == "health":
             self._refresh_health()
+        if name == "cards":
+            self._refresh_cards()
+        if name == "settings" and self.demo and hasattr(self, "settings_scroll"):
+            def _scroll_settings() -> bool:
+                adj = self.settings_scroll.get_vadjustment()
+                adj.set_value(max(0, adj.get_upper() - adj.get_page_size()))
+                return False
+
+            GLib.idle_add(_scroll_settings)
 
     def _page_vault(self) -> Gtk.Widget:
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL if not self.compact else Gtk.Orientation.VERTICAL)
@@ -452,7 +503,11 @@ class PasswordApp(Gtk.Application):
             box.add_css_class("entry-row")
             title = Gtk.Label(label=entry.title or "(untitled)")
             title.set_halign(Gtk.Align.START)
-            meta = Gtk.Label(label=f"{entry.username}  {entry.url}".strip())
+            if entry.entry_type == "card":
+                meta_text = mask_card_number(card_from_entry(entry)["number"])
+            else:
+                meta_text = f"{entry.username}  {entry.url}".strip()
+            meta = Gtk.Label(label=meta_text)
             meta.add_css_class("muted")
             meta.set_halign(Gtk.Align.START)
             box.append(title)
@@ -578,6 +633,119 @@ class PasswordApp(Gtk.Application):
         lines = [f"{issue.kind}: {issue.title} — {issue.detail}" for issue in report.issues]
         self.health_list.set_text("\n".join(lines))
 
+    def _path_row(self, entry: Gtk.Entry, field_key: str) -> Gtk.Box:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        entry.set_hexpand(True)
+        browse = Gtk.Button(label=PATH_FIELDS[field_key]["browse_label"])
+        browse.add_css_class("secondary")
+        browse.set_tooltip_text(PATH_FIELDS[field_key]["title"])
+        browse.connect("clicked", lambda *_: choose_path(self.window, field_key, entry.set_text))
+        row.append(entry)
+        row.append(browse)
+        return row
+
+    def _page_cards(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.add_css_class("content")
+        title = Gtk.Label(label="Payment Cards")
+        title.add_css_class("title")
+        title.set_halign(Gtk.Align.START)
+        help_l = Gtk.Label(label="Cards stay masked until you reveal or copy them. Clipboard copies clear automatically.")
+        help_l.set_wrap(True)
+        help_l.set_halign(Gtk.Align.START)
+        self.cards_list = Gtk.ListBox()
+        self.cards_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.cards_list.connect("row-selected", self._on_card_select)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_min_content_height(140)
+        scroll.set_child(self.cards_list)
+        self.card_detail = Gtk.Label(label="Select a card")
+        self.card_detail.set_halign(Gtk.Align.START)
+        self.card_detail.set_wrap(True)
+        self.card_reveal = False
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        reveal_btn = Gtk.Button(label="Reveal")
+        reveal_btn.add_css_class("secondary")
+        reveal_btn.connect("clicked", lambda *_: self._toggle_card_reveal())
+        copy_num = Gtk.Button(label="Copy number")
+        copy_num.add_css_class("secondary")
+        copy_num.connect("clicked", lambda *_: self._copy_card_field("number"))
+        copy_cvv = Gtk.Button(label="Copy CVV")
+        copy_cvv.add_css_class("secondary")
+        copy_cvv.connect("clicked", lambda *_: self._copy_card_field("cvv"))
+        add_btn = Gtk.Button(label="Add card")
+        add_btn.add_css_class("primary")
+        add_btn.connect("clicked", lambda *_: self._add_demo_or_blank_card())
+        for btn in (reveal_btn, copy_num, copy_cvv, add_btn):
+            actions.append(btn)
+        box.append(title)
+        box.append(help_l)
+        box.append(scroll)
+        box.append(self.card_detail)
+        box.append(actions)
+        self.selected_card: Entry | None = None
+        return box
+
+    def _refresh_cards(self) -> None:
+        if not hasattr(self, "cards_list"):
+            return
+        child = self.cards_list.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.cards_list.remove(child)
+            child = nxt
+        cards = [entry for entry in self.vault.entries() if entry.entry_type == "card"]
+        for entry in cards:
+            card = card_from_entry(entry)
+            row = Gtk.ListBoxRow()
+            label = Gtk.Label(label=f"{card['nickname']}  {card['masked']}")
+            label.set_halign(Gtk.Align.START)
+            row.set_child(label)
+            row.add_css_class("entry-row")
+            row.entry_uuid = entry.uuid  # type: ignore[attr-defined]
+            self.cards_list.append(row)
+        if cards:
+            first = self.cards_list.get_row_at_index(0)
+            if first is not None:
+                self.cards_list.select_row(first)
+        else:
+            self.card_detail.set_text("No payment cards yet. Import a card export or add a card.")
+
+    def _on_card_select(self, _list, row) -> None:
+        if row is None:
+            return
+        self.selected_card = self.vault.get(row.entry_uuid)
+        self.card_reveal = False
+        self._render_card_detail()
+
+    def _render_card_detail(self) -> None:
+        if not self.selected_card:
+            return
+        card = card_from_entry(self.selected_card)
+        number = card["number"] if self.card_reveal else card["masked"]
+        cvv = card["cvv"] if self.card_reveal else ("•••" if card["cvv"] else "")
+        self.card_detail.set_text(
+            f"{card['nickname']}\n{card['cardholder']}\n{number}\n"
+            f"Expires {card['exp_month']}/{card['exp_year']}\nCVV {cvv}\n"
+            f"{card['brand']}\n{card['billing_address']}\n{card['notes']}"
+        )
+
+    def _toggle_card_reveal(self) -> None:
+        self.card_reveal = not self.card_reveal
+        self._render_card_detail()
+
+    def _copy_card_field(self, field: str) -> None:
+        if not self.selected_card:
+            return
+        card = card_from_entry(self.selected_card)
+        copy_text(card.get(field) or "", clear_after=int(self.settings.get("clipboard_seconds", 15)))
+
+    def _add_demo_or_blank_card(self) -> None:
+        card = entry_from_card(nickname="New card", cardholder="", number="")
+        self.vault.add_entry(card, folder=CARD_GROUP)
+        self._refresh_cards()
+        self._refresh_list()
+
     def _page_import(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         box.add_css_class("content")
@@ -585,40 +753,113 @@ class PasswordApp(Gtk.Application):
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
         help_l = Gtk.Label(
-            label="Import Chrome/Brave/Chromium CSV, Bitwarden JSON or CSV, 1Password CSV, or a KeePass KDBX file."
+            label=(
+                "Import logins from Chrome and other Chromium browsers, Firefox and Firefox forks, "
+                "Bitwarden, 1Password, or KeePass. Import payment cards from Google, Apple, Bitwarden, "
+                "1Password, or a generic card CSV/JSON file. Auto-detect reads both logins and cards in one pass."
+            )
         )
         help_l.set_wrap(True)
         help_l.set_halign(Gtk.Align.START)
+        self.import_kind = Gtk.DropDown.new_from_strings(["Logins and payment cards", "Logins only", "Payment cards only"])
         self.import_path = Gtk.Entry()
         self.import_path.set_placeholder_text("Path to export file")
+        self.import_source_password = Gtk.PasswordEntry()
+        self.import_source_password.set_property("placeholder-text", "KeePass source password (if needed)")
+        self.import_source_password.set_show_peek_icon(True)
+        self.browser_profile_path = Gtk.Entry()
+        self.browser_profile_path.set_placeholder_text("Browser profile folder")
         self.import_status = Gtk.Label(label="")
+        self.import_status.set_wrap(True)
         self.import_status.set_halign(Gtk.Align.START)
+        detect_btn = Gtk.Button(label="Detect browser profiles")
+        detect_btn.add_css_class("secondary")
+        detect_btn.connect("clicked", lambda *_: self._detect_profiles())
+        import_profile_btn = Gtk.Button(label="Import detected profile")
+        import_profile_btn.add_css_class("secondary")
+        import_profile_btn.connect("clicked", lambda *_: self._import_profile())
         btn = Gtk.Button(label="Import file")
         btn.add_css_class("primary")
         btn.connect("clicked", lambda *_: self._do_import())
         box.append(title)
         box.append(help_l)
-        box.append(self.import_path)
+        box.append(self.import_kind)
+        box.append(self._path_row(self.import_path, "import_file"))
+        box.append(self.import_source_password)
         box.append(btn)
+        box.append(detect_btn)
+        box.append(self._path_row(self.browser_profile_path, "browser_profile"))
+        box.append(import_profile_btn)
         box.append(self.import_status)
-        return box
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_child(box)
+        scroll.set_vexpand(True)
+        return scroll
+
+    def _selected_import_mode(self) -> str:
+        index = self.import_kind.get_selected()
+        return {0: "both", 1: "logins", 2: "cards"}.get(index, "both")
+
+    def _apply_import_result(self, result) -> None:
+        mode = self._selected_import_mode()
+        entries = []
+        if mode in {"both", "logins"}:
+            entries.extend(result.logins)
+        if mode in {"both", "cards"}:
+            entries.extend(result.cards)
+        count = merge_imported(self.vault.database, entries)
+        self.vault.save()
+        summary = (
+            f"Imported {len(result.logins) if mode != 'cards' else 0} logins and "
+            f"{len(result.cards) if mode != 'logins' else 0} payment cards."
+        )
+        if result.guidance:
+            summary += " " + result.guidance
+        if count == 0 and result.guidance:
+            summary = result.guidance
+        self.import_status.set_text(summary)
+        self._refresh_list()
+        self._refresh_cards()
 
     def _do_import(self) -> None:
         path = self.import_path.get_text().strip()
+        source_password = self.import_source_password.get_text() or None
         try:
-            imported = detect_and_import(path)
-            if isinstance(imported, Database):
-                count = 0
-                for entry in iter_entries(imported.root):
-                    self.vault.add_entry(entry, folder=entry.group_path or "Imported")
-                    count += 1
-            else:
-                count = merge_imported(self.vault.database, imported)
-                self.vault.save()
-            self.import_status.set_text(f"Imported {count} entries.")
-            self._refresh_list()
+            result = import_path(path, password=source_password)
+            self._apply_import_result(result)
         except Exception as exc:
             self.import_status.set_text(f"Import failed: {exc}")
+
+    def _detect_profiles(self) -> None:
+        profiles = discover_browser_profiles()
+        if not profiles:
+            self.import_status.set_text(
+                "No local browser profiles found. Export a CSV from Chrome or Firefox, then use Browse… to choose that file."
+            )
+            return
+        first = profiles[0]
+        self.browser_profile_path.set_text(first.profile_path)
+        names = ", ".join(f"{item.name} ({item.packaging})" for item in profiles[:6])
+        self.import_status.set_text(f"Detected profiles: {names}")
+        self._detected_profiles = profiles
+
+    def _import_profile(self) -> None:
+        path = self.browser_profile_path.get_text().strip()
+        profiles = getattr(self, "_detected_profiles", []) or discover_browser_profiles()
+        match = next((item for item in profiles if item.profile_path == path), None)
+        if match is None and path:
+            from cyberdeck_passwords.vault.browser_profiles import BrowserProfile
+
+            family = "firefox" if (Path(path) / "logins.json").exists() else "chromium"
+            match = BrowserProfile("custom", family, "Custom profile", path)
+        if match is None:
+            self.import_status.set_text("Choose a browser profile folder with Browse… first.")
+            return
+        try:
+            result = import_from_profile(match)
+            self._apply_import_result(result)
+        except Exception as exc:
+            self.import_status.set_text(f"Profile import failed: {exc}")
 
     def _page_sync(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -674,26 +915,111 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="Settings")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
-        theme_label = Gtk.Label(label="Theme")
+        theme_label = Gtk.Label(label="Appearance")
         theme_label.set_halign(Gtk.Align.START)
         self.theme_drop = Gtk.DropDown.new_from_strings(["system", "light", "dark"])
         current = self.settings.get("theme", "system")
         self.theme_drop.set_selected(["system", "light", "dark"].index(current) if current in {"system", "light", "dark"} else 0)
+        self.vault_path_entry = Gtk.Entry()
+        self.vault_path_entry.set_text(str(self.settings.get("vault_path") or self.vault.path))
+        self.keyfile_path_entry = Gtk.Entry()
+        self.keyfile_path_entry.set_text(str(self.settings.get("keyfile_path") or ""))
+        self.keyfile_path_entry.set_placeholder_text("Optional keyfile")
+        self.export_path_entry = Gtk.Entry()
+        self.export_path_entry.set_text(str(self.settings.get("export_path") or ""))
+        self.export_path_entry.set_placeholder_text("Backup / export path")
+        self.sync_folder_entry = Gtk.Entry()
+        self.sync_folder_entry.set_text(str(self.settings.get("sync_folder") or ""))
+        self.sync_folder_entry.set_placeholder_text("LAN sync folder")
+        self.native_host_entry = Gtk.Entry()
+        self.native_host_entry.set_text(str(self.settings.get("native_host") or "/usr/bin/cyberdeck-passwords-native-host"))
+        browser_title = Gtk.Label(label="Browser Integration")
+        browser_title.add_css_class("title")
+        browser_title.set_halign(Gtk.Align.START)
+        self.replace_switch = Gtk.Switch()
+        self.replace_switch.set_active(bool(self.settings.get("replace_browser_passwords")))
+        self.replace_switch.set_halign(Gtk.Align.START)
+        replace_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        replace_label = Gtk.Label(label="Replace default browser password manager (when installed)")
+        replace_label.set_wrap(True)
+        replace_label.set_halign(Gtk.Align.START)
+        replace_label.set_hexpand(True)
+        replace_row.append(replace_label)
+        replace_row.append(self.replace_switch)
+        detected = detect_installed_browsers()
+        if detected:
+            status_text = "Detected browsers: " + ", ".join(
+                f"{item.name} ({item.packaging})" for item in detected
+            )
+        else:
+            status_text = "No Chromium or Firefox browsers detected yet. Native and Flatpak installs appear here when present."
+        self.browser_status = Gtk.Label(label=status_text)
+        self.browser_status.set_wrap(True)
+        self.browser_status.set_halign(Gtk.Align.START)
+        policy = policy_status()
+        self.policy_status = Gtk.Label(label=policy["indicator"])
+        self.policy_status.set_wrap(True)
+        self.policy_status.set_halign(Gtk.Align.START)
+        self.policy_command = Gtk.Entry()
+        self.policy_command.set_text(policy["helper_command"])
+        self.policy_command.set_editable(False)
+        copy_cmd = Gtk.Button(label="Copy policy helper command")
+        copy_cmd.add_css_class("secondary")
+        copy_cmd.connect("clicked", lambda *_: copy_text(self.policy_command.get_text()))
         save = Gtk.Button(label="Save settings")
         save.add_css_class("primary")
         save.connect("clicked", lambda *_: self._save_settings())
         box.append(title)
         box.append(theme_label)
         box.append(self.theme_drop)
+        box.append(Gtk.Label(label="Vault path", xalign=0))
+        box.append(self._path_row(self.vault_path_entry, "vault_path"))
+        box.append(Gtk.Label(label="Keyfile path", xalign=0))
+        box.append(self._path_row(self.keyfile_path_entry, "keyfile_path"))
+        box.append(Gtk.Label(label="Export / backup path", xalign=0))
+        box.append(self._path_row(self.export_path_entry, "export_path"))
+        box.append(Gtk.Label(label="LAN sync folder", xalign=0))
+        box.append(self._path_row(self.sync_folder_entry, "sync_folder"))
+        box.append(Gtk.Label(label="Native messaging host", xalign=0))
+        box.append(self._path_row(self.native_host_entry, "native_host"))
+        box.append(browser_title)
+        box.append(replace_row)
+        box.append(self.browser_status)
+        box.append(self.policy_status)
+        box.append(self.policy_command)
+        box.append(copy_cmd)
         box.append(save)
-        return box
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_child(box)
+        scroll.set_vexpand(True)
+        self.settings_scroll = scroll
+        return scroll
 
     def _save_settings(self) -> None:
         choices = ["system", "light", "dark"]
         self.settings["theme"] = choices[self.theme_drop.get_selected()]
+        self.settings["vault_path"] = self.vault_path_entry.get_text().strip()
+        self.settings["keyfile_path"] = self.keyfile_path_entry.get_text().strip()
+        self.settings["export_path"] = self.export_path_entry.get_text().strip()
+        self.settings["sync_folder"] = self.sync_folder_entry.get_text().strip()
+        self.settings["native_host"] = self.native_host_entry.get_text().strip()
+        enabled = bool(self.replace_switch.get_active())
+        self.settings["replace_browser_passwords"] = enabled
         save_settings(self.settings)
+        status = apply_browser_integration(
+            enabled,
+            host_path=self.settings.get("native_host") or "/usr/bin/cyberdeck-passwords-native-host",
+        )
+        if enabled:
+            write_user_policies()
+        else:
+            from cyberdeck_passwords.browser_integration import clear_user_policies
+
+            clear_user_policies()
+        self.browser_status.set_text(status.message)
         self.force_theme = None
         self._apply_theme()
+        self._refresh_theme_button()
 
     def _page_about(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -720,7 +1046,10 @@ class PasswordApp(Gtk.Application):
 
     def _cycle_theme(self) -> None:
         current = self._theme_name()
-        self.force_theme = "light" if current == "dark" else "dark"
+        nxt = "light" if current == "dark" else "dark"
+        self.force_theme = nxt
+        self.settings["theme"] = nxt
+        save_settings(self.settings)
         self._apply_theme()
 
     def _lock(self) -> None:
@@ -737,5 +1066,9 @@ def main(argv: list[str] | None = None) -> int:
         theme = "light"
     if "--dark" in argv:
         theme = "dark"
-    app = PasswordApp(demo=demo, theme=theme, compact=compact)
+    page = None
+    for arg in argv:
+        if arg.startswith("--page="):
+            page = arg.split("=", 1)[1]
+    app = PasswordApp(demo=demo, theme=theme, compact=compact, page=page)
     return app.run([])

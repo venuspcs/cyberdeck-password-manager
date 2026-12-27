@@ -148,6 +148,16 @@ entry, passwordentry, searchentry, textview, dropdown {
   background-color: @accentSoft;
 }
 
+list, listbox, row {
+  background-color: @surface;
+  color: @text;
+}
+
+row:selected, row:selected label {
+  background-color: @accentSoft;
+  color: @text;
+}
+
 .focus-ring:focus, button:focus, entry:focus, .nav-btn:focus {
   outline: 2px solid @focus;
   outline-offset: 2px;
@@ -173,11 +183,4 @@ entry, passwordentry, searchentry, textview, dropdown {
 .health-score {
   font-size: 32px;
   font-weight: 700;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none;
-    animation: none;
-  }
 }

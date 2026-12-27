@@ -25,10 +25,21 @@ def _client() -> IpcClient:
     return client
 
 
-def cmd_gui(_args) -> int:
+def cmd_gui(args) -> int:
     from cyberdeck_passwords.gui.app import main as gui_main
 
-    return gui_main()
+    extra = []
+    if getattr(args, "demo", False):
+        extra.append("--demo")
+    if getattr(args, "light", False):
+        extra.append("--light")
+    if getattr(args, "dark", False):
+        extra.append("--dark")
+    if getattr(args, "compact", False):
+        extra.append("--compact")
+    if getattr(args, "page", None):
+        extra.append(f"--page={args.page}")
+    return gui_main(extra)
 
 
 def cmd_daemon(_args) -> int:
@@ -96,7 +107,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION}")
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("gui", help="Open the desktop app")
+    gui = sub.add_parser("gui", help="Open the desktop app")
+    gui.add_argument("--demo", action="store_true")
+    gui.add_argument("--light", action="store_true")
+    gui.add_argument("--dark", action="store_true")
+    gui.add_argument("--compact", action="store_true")
+    gui.add_argument("--page")
     sub.add_parser("daemon", help="Run the background daemon")
     sub.add_parser("status", help="Show daemon status")
     unlock = sub.add_parser("unlock", help="Unlock the vault")

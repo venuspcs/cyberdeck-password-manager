@@ -1,0 +1,6 @@
+{
+  "policies": {
+    "PasswordManagerEnabled": false,
+    "OfferToSaveLogins": false
+  }
+}

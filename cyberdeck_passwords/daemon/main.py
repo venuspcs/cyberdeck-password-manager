@@ -39,12 +39,14 @@ class Daemon:
         op = request.get("op")
         try:
             if op == "status":
+                settings = load_settings()
                 return {
                     "ok": True,
                     "locked": self.vault.locked,
                     "path": str(self.vault.path),
                     "exists": self.vault.path.exists(),
                     "client": client,
+                    "replace_browser_passwords": bool(settings.get("replace_browser_passwords")),
                 }
             if op == "create":
                 self.vault.create(request["password"], name=request.get("name") or "Cyberdeck Passwords")

@@ -78,9 +78,17 @@ document.getElementById("copy-totp").addEventListener("click", async () => {
   const totp = await send({ action: "totp", uuid: entry.uuid });
   if (totp && totp.code) await navigator.clipboard.writeText(totp.code);
 });
+function refreshThemeButton() {
+  const dark = document.body.classList.contains("dark");
+  const button = document.getElementById("theme");
+  button.textContent = dark ? "Light Mode" : "Dark Mode";
+  button.title = dark ? "Switch to Light Mode" : "Switch to Dark Mode";
+}
+
 document.getElementById("theme").addEventListener("click", () => {
   document.body.classList.toggle("dark");
   document.body.classList.toggle("light", !document.body.classList.contains("dark"));
+  refreshThemeButton();
 });
 
 const params = new URLSearchParams(window.location.search);
@@ -93,6 +101,7 @@ if (params.get("theme") === "dark") {
 } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
   document.body.classList.add("dark");
 }
+refreshThemeButton();
 
 if (params.get("preview") === "unlocked") {
   setLocked(false);

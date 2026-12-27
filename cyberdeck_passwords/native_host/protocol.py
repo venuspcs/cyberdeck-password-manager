@@ -11,6 +11,7 @@ from typing import Any, Iterable
 # Filled by packaging with the stable unpacked/store ID. Tests override via env.
 DEFAULT_ALLOWED_ORIGINS = [
     "chrome-extension://cyberdeckpasswordmanageridplaceholderxx/",
+    "cyberdeck-passwords@cyberdeck.os",
 ]
 
 
@@ -30,6 +31,8 @@ def origin_allowed(origin: str, allowed: Iterable[str] | None = None) -> bool:
     allowed = list(allowed) if allowed is not None else allowed_origins()
     if not origin:
         return False
+    if origin in allowed or origin.rstrip("/") in {item.rstrip("/") for item in allowed}:
+        return True
     normalized = origin if origin.endswith("/") else origin + "/"
     for item in allowed:
         candidate = item if item.endswith("/") else item + "/"

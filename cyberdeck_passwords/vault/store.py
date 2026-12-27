@@ -79,6 +79,7 @@ class Vault:
                 ("Logins", 0),
                 ("TOTP", 0),
                 ("Passkeys", 0),
+                ("Payment Cards", 0),
                 ("Wi-Fi", 0),
                 ("SSH", 0),
                 ("Notes", 0),
@@ -147,7 +148,15 @@ class Vault:
             if entry_type and entry.entry_type != entry_type:
                 continue
             hay = " ".join(
-                [entry.title, entry.username, entry.url, entry.notes, " ".join(entry.tags), entry.group_path]
+                [
+                    entry.title,
+                    entry.username,
+                    entry.url,
+                    entry.notes,
+                    " ".join(entry.tags),
+                    entry.group_path,
+                    " ".join(entry.custom.values()),
+                ]
             ).lower()
             if q and q not in hay:
                 continue

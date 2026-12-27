@@ -11,7 +11,10 @@ from cyberdeck_passwords.native_host.protocol import origin_allowed, read_messag
 
 
 def _caller_origin() -> str:
-    # Chromium passes the extension origin as argv[1] for native messaging hosts.
+    # Chromium passes the extension origin as argv[1]. Firefox passes the manifest
+    # path as argv[1] and the extension id as argv[2].
+    if len(sys.argv) > 2 and sys.argv[1].endswith(".json"):
+        return sys.argv[2]
     if len(sys.argv) > 1:
         return sys.argv[1]
     return os.environ.get("CYBERDECK_PASSWORDS_ORIGIN", "")
