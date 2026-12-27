@@ -1,0 +1,183 @@
+/* Fluent 2 density: 4/8 px spacing scale. Light and dark themes. */
+
+* {
+  font-family: "Inter", "Noto Sans", "Segoe UI", system-ui, sans-serif;
+}
+
+window.cdpw {
+  background-color: @bg;
+  color: @text;
+}
+
+.cdpw-root {
+  background-color: @bg;
+  color: @text;
+}
+
+.sidebar {
+  background-color: @surface;
+  border-right: 1px solid @border;
+  padding: 16px 12px;
+  min-width: 220px;
+}
+
+.toolbar {
+  background-color: @surface;
+  border-bottom: 1px solid @border;
+  padding: 8px 16px;
+  min-height: 48px;
+}
+
+.content {
+  padding: 16px;
+}
+
+.card {
+  background-color: @surface;
+  border: 1px solid @border;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.title {
+  font-size: 20px;
+  font-weight: 700;
+  color: @text;
+}
+
+.subtitle {
+  font-size: 13px;
+  color: @muted;
+}
+
+.muted {
+  color: @muted;
+}
+
+.nav-btn {
+  background-image: none;
+  background-color: transparent;
+  color: @text;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 8px 12px;
+  min-height: 32px;
+}
+
+.nav-btn label {
+  color: @text;
+}
+
+.nav-btn:hover {
+  background-color: @hover;
+}
+
+.nav-btn.active {
+  background-color: @accentSoft;
+  border-color: @accent;
+  color: @text;
+}
+
+button.primary {
+  background-image: none;
+  background-color: @accent;
+  color: @accentText;
+  border: 1px solid @accent;
+  border-radius: 6px;
+  padding: 8px 16px;
+  min-height: 32px;
+  font-weight: 600;
+}
+
+button.primary label {
+  color: @accentText;
+}
+
+button.secondary {
+  background-image: none;
+  background-color: @surface;
+  color: @text;
+  border: 1px solid @border;
+  border-radius: 6px;
+  padding: 8px 16px;
+  min-height: 32px;
+}
+
+button.secondary label {
+  color: @text;
+}
+
+button.why-free {
+  background-image: none;
+  background-color: @surface;
+  color: @muted;
+  border: 1px solid @border;
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 24px;
+  font-size: 11px;
+}
+
+button.why-free label {
+  color: @muted;
+}
+
+window.cdpw.compact .sidebar {
+  min-width: 0;
+  border-right: none;
+  border-bottom: 1px solid @border;
+  padding: 8px;
+}
+
+entry, passwordentry, searchentry, textview, dropdown {
+  background-color: @input;
+  color: @text;
+  border: 1px solid @border;
+  border-radius: 6px;
+  padding: 8px;
+  min-height: 32px;
+}
+
+.entry-row {
+  padding: 8px 12px;
+  border-bottom: 1px solid @border;
+  min-height: 40px;
+}
+
+.entry-row:selected, .entry-row.selected {
+  background-color: @accentSoft;
+}
+
+.focus-ring:focus, button:focus, entry:focus, .nav-btn:focus {
+  outline: 2px solid @focus;
+  outline-offset: 2px;
+}
+
+.status-ok { color: @ok; }
+.status-warn { color: @warn; }
+.status-bad { color: @bad; }
+
+.banner-error {
+  background-color: @badSoft;
+  color: @text;
+  border: 1px solid @bad;
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.banner-empty {
+  color: @muted;
+  padding: 24px;
+}
+
+.health-score {
+  font-size: 32px;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none;
+    animation: none;
+  }
+}

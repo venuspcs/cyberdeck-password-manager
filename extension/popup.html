@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cyberdeck Password Manager</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="toolbar">
+      <h1>Cyberdeck Passwords</h1>
+      <span id="status" class="status locked">Locked</span>
+    </header>
+    <main>
+      <section id="unlock-panel" class="card">
+        <label for="master">Master password</label>
+        <input id="master" type="password" autocomplete="current-password" />
+        <button id="unlock" class="primary" type="button">Unlock</button>
+        <p id="unlock-error" class="error" hidden></p>
+      </section>
+      <section id="main-panel" hidden>
+        <input id="search" type="search" placeholder="Search this site" />
+        <ul id="entries" class="entries"></ul>
+        <p id="empty" class="empty" hidden>No matching logins.</p>
+        <div class="row">
+          <button id="generate" class="secondary" type="button">Generate</button>
+          <button id="copy-totp" class="secondary" type="button">Copy TOTP</button>
+          <button id="lock" class="secondary" type="button">Lock</button>
+        </div>
+        <p id="generated" class="generated" hidden></p>
+      </section>
+    </main>
+    <footer>
+      <button id="theme" class="secondary" type="button">Theme</button>
+      <a class="why" href="https://www.veteranprepper.org/p/why-its-free.html" target="_blank" rel="noreferrer">Why it's free</a>
+    </footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

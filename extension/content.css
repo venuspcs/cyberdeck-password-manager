@@ -1,0 +1,63 @@
+.cdpw-picker {
+  position: absolute;
+  z-index: 2147483646;
+  min-width: 240px;
+  max-width: 360px;
+  background: #ffffff;
+  color: #1a1a1a;
+  border: 1px solid #6b7280;
+  border-radius: 8px;
+  box-shadow: none;
+  padding: 4px;
+  font: 13px/1.4 Inter, "Noto Sans", system-ui, sans-serif;
+}
+
+.cdpw-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: #1a1a1a;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.cdpw-item:hover,
+.cdpw-item:focus {
+  background: #d6eaf5;
+  outline: 2px solid #0b5f8a;
+  outline-offset: 1px;
+}
+
+.cdpw-empty {
+  padding: 8px 12px;
+  color: #3f3f46;
+}
+
+@media (prefers-color-scheme: dark) {
+  .cdpw-picker {
+    background: #252525;
+    color: #f5f5f5;
+    border-color: #a1a1aa;
+  }
+  .cdpw-item {
+    color: #f5f5f5;
+  }
+  .cdpw-item:hover,
+  .cdpw-item:focus {
+    background: #1e3a4a;
+    outline-color: #7dd3fc;
+  }
+  .cdpw-empty {
+    color: #d4d4d8;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdpw-picker,
+  .cdpw-item {
+    transition: none;
+  }
+}

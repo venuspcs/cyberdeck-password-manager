@@ -1,0 +1,17 @@
+Source: cyberdeck-password-manager
+Section: utils
+Priority: optional
+Maintainer: VeteranPrepper <https://www.veteranprepper.org>
+Build-Depends: debhelper-compat (= 13), python3
+Standards-Version: 4.6.2
+Homepage: https://www.veteranprepper.org
+
+Package: cyberdeck-password-manager
+Architecture: any
+Depends: python3 (>= 3.10), python3-gi, python3-dbus, python3-cryptography, gir1.2-gtk-4.0, openssl
+Recommends: keepassxc
+Description: Offline-first password manager for Cyberdeck OS
+ Cyberdeck Password Manager stores logins, TOTP codes, passkeys, Wi-Fi
+ secrets, and SSH keys in a local KDBX 4 vault. It provides the
+ freedesktop Secret Service, a browser extension host, and local-network
+ sync. It uses no cloud account and no telemetry.

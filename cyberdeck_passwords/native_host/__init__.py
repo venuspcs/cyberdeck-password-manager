@@ -1,0 +1,1 @@
+"""Browser native messaging host."""
