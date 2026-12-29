@@ -12,7 +12,7 @@ SALT = b"saltysalt"
 IV = b" " * 16
 PEANUTS = b"peanuts"
 _KEY_CACHE: dict[str, list[bytes]] = {}
-_LOOKUP_TIMEOUT_SECONDS = 5.0
+_LOOKUP_TIMEOUT_SECONDS = 45.0
 
 # Each browser looks up its own Secret Service application names. Chrome must
 # never supply the key for Brave, Edge, or other forks. Edge and some Chromium
@@ -82,19 +82,46 @@ def _lookup_secret_service(browser_id: str) -> list[bytes]:
         if value and value not in seen:
             seen.add(value)
             found.append(value)
-    for label in labels:
+    if browser_id in {"chrome", "chromium", "ungoogled"}:
         try:
-            value = _as_secret_bytes(
-                Secret.password_lookup_sync(
-                    Secret.Schema.new(
-                        "org.freedesktop.Secret.Generic",
-                        Secret.SchemaFlags.DONT_MATCH_NAME,
-                        {"xdg:schema": Secret.SchemaAttributeType.STRING},
-                    ),
-                    {"xdg:schema": label},
-                    None,
-                )
+            items = Secret.password_search_sync(
+                None,
+                {},
+                Secret.SearchFlags.ALL | Secret.SearchFlags.UNLOCK | Secret.SearchFlags.LOAD_SECRETS,
+                None,
             )
+        except Exception:
+            items = []
+        for item in items or []:
+            try:
+                attrs = item.get_attributes() or {}
+                schema_name = attrs.get("xdg:schema") or ""
+                label = item.get_label() or ""
+                if schema_name != "chrome_libsecret_os_crypt_password":
+                    continue
+                secret = item.get_secret()
+                value = _as_secret_bytes(secret.get_text() if secret is not None else None)
+            except Exception:
+                value = None
+            if value and value not in seen:
+                seen.add(value)
+                found.append(value)
+    try:
+        items = Secret.password_search_sync(
+            None,
+            {},
+            Secret.SearchFlags.ALL | Secret.SearchFlags.UNLOCK | Secret.SearchFlags.LOAD_SECRETS,
+            None,
+        )
+    except Exception:
+        items = []
+    for item in items or []:
+        try:
+            label = item.get_label() or ""
+            if label not in labels:
+                continue
+            secret = item.get_secret()
+            value = _as_secret_bytes(secret.get_text() if secret is not None else None)
         except Exception:
             value = None
         if value and value not in seen:
@@ -118,6 +145,8 @@ def lookup_safe_storage_keys(browser_id: str) -> list[bytes]:
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
     thread.join(_LOOKUP_TIMEOUT_SECONDS)
+    if thread.is_alive():
+        return []
     value = result.get("value") or []
     _KEY_CACHE[browser_id] = list(value)
     return list(value)

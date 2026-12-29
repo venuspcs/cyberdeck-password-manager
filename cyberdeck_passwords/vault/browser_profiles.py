@@ -106,16 +106,20 @@ def _looks_encrypted(blob: bytes | str | None) -> bool:
 
 def _copy_firefox_profile(path: Path) -> Path:
     tmp = Path(tempfile.mkdtemp(prefix="cyberdeck-firefox-"))
-    for name in FIREFOX_NSS_FILES:
-        src = path / name
-        if not src.exists():
-            continue
-        shutil.copy2(src, tmp / name)
-        for suffix in ("-wal", "-shm", "-journal"):
-            extra = Path(str(src) + suffix)
-            if extra.exists():
-                shutil.copy2(extra, Path(str(tmp / name) + suffix))
-    return tmp
+    try:
+        for name in FIREFOX_NSS_FILES:
+            src = path / name
+            if not src.exists():
+                continue
+            shutil.copy2(src, tmp / name)
+            for suffix in ("-wal", "-shm", "-journal"):
+                extra = Path(str(src) + suffix)
+                if extra.exists():
+                    shutil.copy2(extra, Path(str(tmp / name) + suffix))
+        return tmp
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
 
 
 def _copy_sqlite(path: Path) -> tuple[sqlite3.Connection, Path]:
@@ -212,10 +216,13 @@ def count_profile_entries(profile: BrowserProfile) -> int:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(logins)")}
             if "blacklisted_by_user" in columns:
                 row = conn.execute(
-                    "SELECT COUNT(*) FROM logins WHERE IFNULL(blacklisted_by_user, 0) = 0"
+                    "SELECT COUNT(*) FROM logins WHERE IFNULL(blacklisted_by_user, 0) = 0 "
+                    "AND password_value IS NOT NULL AND length(password_value) > 0"
                 ).fetchone()
             else:
-                row = conn.execute("SELECT COUNT(*) FROM logins").fetchone()
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM logins WHERE password_value IS NOT NULL AND length(password_value) > 0"
+                ).fetchone()
             total += int(row[0] if row else 0)
         except sqlite3.Error:
             continue
@@ -379,6 +386,8 @@ def _import_chromium_profile(profile: BrowserProfile) -> ImportResult:
                 password = _decode_chromium_blob(password_blob, profile.browser_id)
             except Exception:
                 result.failed += 1
+                continue
+            if not password:
                 continue
             if not (url or username or password):
                 continue

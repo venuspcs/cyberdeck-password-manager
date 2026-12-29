@@ -123,8 +123,6 @@ def open_nss_profile(
                 rc = init_rw(encoded)
             else:
                 rc = nss.NSS_Init(encoded)
-                if rc != 0 and init_rw is not None:
-                    rc = init_rw(encoded)
             if rc == 0:
                 break
         if rc != 0:

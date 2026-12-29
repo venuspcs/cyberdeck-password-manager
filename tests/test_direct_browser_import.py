@@ -121,6 +121,13 @@ def test_chromium_v11_uses_safe_storage_key(tmp_path):
     assert blob.startswith(b"v11")
     peanut_blob = encrypt_chromium_secret("brave-secret", version="v11")
     assert decrypt_chromium_secret(peanut_blob, browser_id="brave") == "brave-secret"
+    from cyberdeck_passwords.vault.chromium_crypto import PEANUTS, _KEY_CACHE, _decrypt_with_secret
+
+    with pytest.raises(Exception):
+        _decrypt_with_secret(blob[3:], PEANUTS)
+    _KEY_CACHE.clear()
+    if _secret_service_available():
+        _clear_safe_storage_keys("chrome", "chromium", "brave", "microsoft-edge", "edge")
     with pytest.raises(ValueError):
         decrypt_chromium_secret(blob, browser_id="brave", safe_storage_key=b"wrong-key")
     assert decrypt_chromium_secret(blob, browser_id="brave", safe_storage_key=key) == "brave-secret"
@@ -174,42 +181,42 @@ def _store_safe_storage_key(application: str, label: str, value: str) -> None:
     assert stored
 
 
-def test_safe_storage_lookup_does_not_reuse_chrome_key_for_other_browsers():
+@pytest.fixture
+def isolated_safe_storage_keys():
     if not _secret_service_available():
         pytest.skip("Secret Service is not available")
-    from cyberdeck_passwords.vault.chromium_crypto import _KEY_CACHE, lookup_safe_storage_key
+    from cyberdeck_passwords.vault.chromium_crypto import _KEY_CACHE
 
-    _clear_safe_storage_keys("chrome", "chromium", "brave", "microsoft-edge", "edge")
-    _store_safe_storage_key("chrome", "Chrome Safe Storage", "chrome-only-safe-storage-key")
+    apps = ("chrome", "chromium", "brave", "microsoft-edge", "edge", "vivaldi", "opera")
+    _clear_safe_storage_keys(*apps)
     _KEY_CACHE.clear()
+    yield
+    _clear_safe_storage_keys(*apps)
+    _KEY_CACHE.clear()
+
+
+def test_safe_storage_lookup_does_not_reuse_chrome_key_for_other_browsers(isolated_safe_storage_keys):
+    from cyberdeck_passwords.vault.chromium_crypto import lookup_safe_storage_key
+
+    _store_safe_storage_key("chrome", "Chrome Safe Storage", "chrome-only-safe-storage-key")
     chrome_key = lookup_safe_storage_key("chrome")
     brave_key = lookup_safe_storage_key("brave")
     assert chrome_key == b"chrome-only-safe-storage-key"
     assert brave_key != chrome_key
 
 
-def test_chromium_v11_decrypts_with_secret_service_key():
-    if not _secret_service_available():
-        pytest.skip("Secret Service is not available")
-    from cyberdeck_passwords.vault.chromium_crypto import _KEY_CACHE
-
+def test_chromium_v11_decrypts_with_secret_service_key(isolated_safe_storage_keys):
     key = "brave-session-safe-storage-key"
-    _clear_safe_storage_keys("chrome", "chromium", "brave")
     _store_safe_storage_key("brave", "Brave Safe Storage", key)
-    _KEY_CACHE.clear()
     blob = encrypt_chromium_secret("brave-secret", version="v11", key=key.encode("utf-8"))
     assert decrypt_chromium_secret(blob, browser_id="brave") == "brave-secret"
 
 
-def test_edge_v11_uses_chromium_safe_storage_application():
-    if not _secret_service_available():
-        pytest.skip("Secret Service is not available")
-    from cyberdeck_passwords.vault.chromium_crypto import _KEY_CACHE, lookup_safe_storage_key
+def test_edge_v11_uses_chromium_safe_storage_application(isolated_safe_storage_keys):
+    from cyberdeck_passwords.vault.chromium_crypto import lookup_safe_storage_key
 
-    _clear_safe_storage_keys("chrome", "chromium", "brave", "microsoft-edge", "edge")
     _store_safe_storage_key("chrome", "Chrome Safe Storage", "chrome-only-safe-storage-key")
     _store_safe_storage_key("chromium", "Chromium Safe Storage", "edge-chromium-safe-storage-key")
-    _KEY_CACHE.clear()
     assert lookup_safe_storage_key("edge") == b"edge-chromium-safe-storage-key"
     blob = encrypt_chromium_secret("edge-secret", version="v11", key=b"edge-chromium-safe-storage-key")
     assert decrypt_chromium_secret(blob, browser_id="edge") == "edge-secret"
@@ -508,6 +515,76 @@ def test_flatpak_manifest_allows_browser_profile_reads_and_nss():
     assert "~/.mozilla/native-messaging-hosts:create" in manifest
     assert "~/.var/app/org.mozilla.firefox" in manifest
     assert "NativeMessagingHosts:create" in manifest
+    assert "~/.var/app/com.vivaldi.Vivaldi/config/vivaldi/NativeMessagingHosts:create" in manifest
+    assert "~/.var/app/com.opera.Opera/config/opera/NativeMessagingHosts:create" in manifest
+    assert "~/.var/app/net.waterfox.waterfox/.waterfox/native-messaging-hosts:create" in manifest
+    assert "~/.var/app/one.ablaze.floorp/.floorp/native-messaging-hosts:create" in manifest
+
+
+def test_firefox_decrypt_does_not_open_nss_read_write(tmp_path, monkeypatch):
+    profile = tmp_path / "ff-ro"
+    init_nss_profile(profile, password="")
+    blob = encrypt_firefox_secret(profile, "cedar-lantern")
+    from cyberdeck_passwords.vault import firefox_nss
+
+    firefox_nss.shutdown_nss()
+    nss = firefox_nss._lib()
+    calls = {"rw": 0}
+    original = nss.NSS_InitReadWrite
+
+    def wrapped(path):
+        calls["rw"] += 1
+        return original(path)
+
+    monkeypatch.setattr(nss, "NSS_InitReadWrite", wrapped)
+    assert decrypt_firefox_secret(profile, blob) == "cedar-lantern"
+    firefox_nss.shutdown_nss()
+    assert calls["rw"] == 0
+
+
+def test_firefox_copy_failure_cleans_temp_dir(tmp_path, monkeypatch):
+    profile = tmp_path / "ff-copy-fail"
+    profile.mkdir()
+    (profile / "logins.json").write_text("{}", encoding="utf-8")
+    (profile / "key4.db").write_bytes(b"sqlite")
+    before = set(Path("/tmp").glob("cyberdeck-firefox-*"))
+
+    def boom(*_args, **_kwargs):
+        raise OSError("copy failed")
+
+    monkeypatch.setattr("cyberdeck_passwords.vault.browser_profiles.shutil.copy2", boom)
+    from cyberdeck_passwords.vault.browser_profiles import BrowserProfile, _copy_firefox_profile
+
+    with pytest.raises(OSError):
+        _copy_firefox_profile(profile)
+    after = set(Path("/tmp").glob("cyberdeck-firefox-*"))
+    assert after == before
+
+
+def test_chromium_import_skips_empty_passwords(tmp_path):
+    profile = tmp_path / "Default"
+    profile.mkdir()
+    blob = encrypt_chromium_secret("cedar-lantern", version="v10")
+    login_db = profile / "Login Data"
+    conn = sqlite3.connect(login_db)
+    conn.execute(
+        "CREATE TABLE logins (origin_url TEXT, username_value TEXT, password_value BLOB, signon_realm TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO logins VALUES (?, ?, ?, ?)",
+        ("https://mail.example", "alex", blob, "https://mail.example"),
+    )
+    conn.execute(
+        "INSERT INTO logins VALUES (?, ?, ?, ?)",
+        ("https://empty.example", "alex", b"", "https://empty.example"),
+    )
+    conn.commit()
+    conn.close()
+    from cyberdeck_passwords.vault.browser_profiles import BrowserProfile
+
+    result = import_from_profile(BrowserProfile("chrome", "chromium", "Google Chrome", str(profile), "native"))
+    urls = {entry.url for entry in result.logins}
+    assert urls == {"https://mail.example"}
 
 
 def test_ci_installs_nss_tools_for_decryption_fixtures():
