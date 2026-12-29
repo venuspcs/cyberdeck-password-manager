@@ -49,6 +49,9 @@ def test_gui_exposes_direct_chrome_firefox_import():
     assert "entry count" in app.lower() or "entries" in app
     assert "Primary Password" in app or "primary password" in app.lower()
     assert "EllipsizeMode.NONE" in app or "set_ellipsize" in app
+    assert "Detect browser profiles" not in app
+    assert "Import detected profile" not in app
+    assert "Choose a profile folder manually" in app
 
 
 def test_discover_native_flatpak_and_snap_profiles(tmp_path):
@@ -94,6 +97,53 @@ def test_list_import_profiles_includes_entry_counts(tmp_path):
     hit = next(item for item in listed if item.browser_id == "chrome")
     assert hit.entry_count == 1
     assert hit.profile_name == "Profile 1"
+
+
+def test_picker_sorts_by_entry_count_and_preselects_nonempty_profiles(tmp_path):
+    from cyberdeck_passwords.vault.browser_profiles import picker_profile_rows
+
+    home = tmp_path / "home"
+    brave = home / ".config" / "BraveSoftware" / "Brave-Browser" / "Default"
+    brave.mkdir(parents=True)
+    conn = sqlite3.connect(brave / "Login Data")
+    conn.execute(
+        "CREATE TABLE logins (origin_url TEXT, username_value TEXT, password_value BLOB, signon_realm TEXT)"
+    )
+    conn.commit()
+    conn.close()
+    chrome = home / ".config" / "google-chrome" / "Default"
+    blob = encrypt_chromium_secret("cedar-lantern", version="v10")
+    _write_chromium_login_db(chrome, blob)
+    account = chrome / "Login Data For Account"
+    conn = sqlite3.connect(account)
+    conn.execute(
+        "CREATE TABLE logins (origin_url TEXT, username_value TEXT, password_value BLOB, signon_realm TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO logins VALUES (?, ?, ?, ?)",
+        ("https://account.example", "alex.navy", blob, "https://account.example"),
+    )
+    conn.commit()
+    conn.close()
+    firefox = home / ".mozilla" / "firefox" / "abcd.default-release"
+    firefox.mkdir(parents=True)
+    (firefox / "logins.json").write_text(
+        json.dumps({"logins": [{"hostname": "https://bank.example", "username": "alex", "password": "x"}]}),
+        encoding="utf-8",
+    )
+    (firefox / "key4.db").write_bytes(b"sqlite")
+
+    rows = picker_profile_rows(list_import_profiles(home=home))
+    counts = [profile.entry_count for profile, _selected in rows]
+    assert counts == sorted(counts, reverse=True)
+    assert counts[0] == 2
+    assert rows[0][0].browser_id == "chrome"
+    assert rows[0][1] is True
+    empty = next(item for item in rows if item[0].browser_id == "brave")
+    assert empty[0].entry_count == 0
+    assert empty[1] is False
+    nonempty = [selected for profile, selected in rows if profile.entry_count > 0]
+    assert nonempty and all(nonempty)
 
 
 def test_chromium_v10_decrypt_and_locked_db_copy(tmp_path):
@@ -519,6 +569,8 @@ def test_flatpak_manifest_allows_browser_profile_reads_and_nss():
     assert "~/.var/app/com.opera.Opera/config/opera/NativeMessagingHosts:create" in manifest
     assert "~/.var/app/net.waterfox.waterfox/.waterfox/native-messaging-hosts:create" in manifest
     assert "~/.var/app/one.ablaze.floorp/.floorp/native-messaging-hosts:create" in manifest
+    assert 'runtime-version: "50"' in manifest
+    assert 'runtime-version: "46"' not in manifest
 
 
 def test_firefox_decrypt_does_not_open_nss_read_write(tmp_path, monkeypatch):

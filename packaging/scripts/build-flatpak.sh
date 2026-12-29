@@ -9,12 +9,13 @@ REPO="${FLATPAK_REPO_DIR:-/tmp/cyberdeck-flatpak-repo}"
 mkdir -p "$WHEELS" "$OUT"
 
 python3 -m pip download \
-  --python-version 311 \
+  --python-version 313 \
   --platform manylinux2014_x86_64 \
   --platform manylinux_2_17_x86_64 \
   --platform manylinux_2_28_x86_64 \
   --implementation cp \
-  --abi cp311 \
+  --abi cp313 \
+  --abi abi3 \
   --only-binary=:all: \
   -d "$WHEELS" \
   cryptography argon2-cffi argon2-cffi-bindings cffi pycparser pynacl

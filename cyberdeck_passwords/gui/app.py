@@ -25,10 +25,10 @@ from cyberdeck_passwords.gui.file_dialog import PATH_FIELDS, choose_path
 from cyberdeck_passwords.gui.theme import theme_toggle_label, theme_toggle_tooltip
 from cyberdeck_passwords.paths import default_vault_path, settings_path
 from cyberdeck_passwords.vault.browser_profiles import (
-    discover_browser_profiles,
-    import_from_profile,
     import_selected_profiles,
     list_import_profiles,
+    picker_profile_rows,
+    profile_from_folder,
 )
 from cyberdeck_passwords.vault.cards import CARD_GROUP, card_from_entry, entry_from_card, mask_card_number
 from cyberdeck_passwords.vault.clipboard import copy_text
@@ -818,7 +818,7 @@ class PasswordApp(Gtk.Application):
             label=(
                 "Import logins from Chrome and other Chromium browsers, Firefox and Firefox forks, "
                 "Bitwarden, 1Password, or KeePass. Import payment cards from Google, Apple, Bitwarden, "
-                "1Password, or a generic card CSV/JSON file. Auto-detect reads both logins and cards in one pass."
+                "1Password, or a generic card CSV/JSON file."
             )
         )
         help_l.set_wrap(True)
@@ -829,39 +829,35 @@ class PasswordApp(Gtk.Application):
         self.import_source_password = Gtk.PasswordEntry()
         self.import_source_password.set_property("placeholder-text", "KeePass source password (if needed)")
         self.import_source_password.set_show_peek_icon(True)
-        self.browser_profile_path = Gtk.Entry()
-        self.browser_profile_path.set_placeholder_text("Browser profile folder")
         self.import_status = Gtk.Label(label="")
         self.import_status.set_wrap(True)
         self.import_status.set_halign(Gtk.Align.START)
-        detect_btn = Gtk.Button(label="Detect browser profiles")
-        detect_btn.add_css_class("secondary")
-        detect_btn.connect("clicked", lambda *_: self._detect_profiles())
-        import_profile_btn = Gtk.Button(label="Import detected profile")
-        import_profile_btn.add_css_class("secondary")
-        import_profile_btn.connect("clicked", lambda *_: self._import_profile())
         btn = Gtk.Button(label="Import file")
         btn.add_css_class("secondary")
         btn.connect("clicked", lambda *_: self._do_import())
         direct_btn = Gtk.Button(label="Import Directly from Chrome/Firefox")
         direct_btn.add_css_class("primary")
+        direct_btn.add_css_class("direct-import")
         direct_btn.connect("clicked", lambda *_: self._open_direct_import())
         self._keep_full_label(direct_btn)
         direct_btn.set_hexpand(True)
-        csv_label = Gtk.Label(label="CSV and file import is a fallback if a browser profile cannot be read.")
+        manual_btn = Gtk.Button(label="Choose a profile folder manually")
+        manual_btn.add_css_class("secondary")
+        manual_btn.connect("clicked", lambda *_: self._choose_profile_folder_manually())
+        csv_label = Gtk.Label(
+            label="CSV and file import is a fallback if a browser profile cannot be read. Use Browse… to choose that file."
+        )
         csv_label.set_halign(Gtk.Align.START)
         csv_label.add_css_class("muted")
         box.append(title)
         box.append(direct_btn)
+        box.append(manual_btn)
         box.append(help_l)
         box.append(csv_label)
         box.append(self.import_kind)
         box.append(self._path_row(self.import_path, "import_file"))
         box.append(self.import_source_password)
         box.append(btn)
-        box.append(detect_btn)
-        box.append(self._path_row(self.browser_profile_path, "browser_profile"))
-        box.append(import_profile_btn)
         box.append(self.import_status)
         scroll = Gtk.ScrolledWindow()
         scroll.set_child(box)
@@ -906,8 +902,22 @@ class PasswordApp(Gtk.Application):
         override = os.environ.get("CYBERDECK_PASSWORDS_HOME")
         return Path(override) if override else Path.home()
 
-    def _open_direct_import(self) -> None:
-        profiles = list_import_profiles(home=self._browser_home())
+    def _choose_profile_folder_manually(self) -> None:
+        def on_chosen(path: str) -> None:
+            if path:
+                self._open_direct_import(extra_profiles=[profile_from_folder(path)])
+
+        choose_path(self.window, "browser_profile", on_chosen)
+
+    def _open_direct_import(self, extra_profiles=None) -> None:
+        profiles = list(list_import_profiles(home=self._browser_home()))
+        seen = {str(Path(profile.profile_path).resolve()) for profile in profiles}
+        for extra in extra_profiles or []:
+            key = str(Path(extra.profile_path).resolve()) if Path(extra.profile_path).exists() else extra.profile_path
+            if key not in seen:
+                profiles.append(extra)
+                seen.add(key)
+        rows = picker_profile_rows(profiles)
         dialog = Gtk.Window(title="Import Directly from Chrome/Firefox", transient_for=self.window, modal=True)
         dialog.add_css_class("cdpw")
         dialog.set_default_size(640, 520)
@@ -925,12 +935,12 @@ class PasswordApp(Gtk.Application):
         root.append(help_l)
         checks: list[tuple[Gtk.CheckButton, object]] = []
         profile_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        if not profiles:
+        if not rows:
             empty = Gtk.Label(label="No Chrome, Chromium, Brave, Edge, Firefox, or fork profiles were found.")
             empty.set_wrap(True)
             empty.set_halign(Gtk.Align.START)
             profile_box.append(empty)
-        for profile in profiles:
+        for profile, selected in rows:
             count_label = "entry" if profile.entry_count == 1 else "entries"
             check = Gtk.CheckButton(
                 label=(
@@ -938,7 +948,7 @@ class PasswordApp(Gtk.Application):
                     f"{profile.packaging} · {profile.entry_count} {count_label}"
                 )
             )
-            check.set_active(True)
+            check.set_active(selected)
             checks.append((check, profile))
             profile_box.append(check)
         profile_scroll = Gtk.ScrolledWindow()
@@ -1006,41 +1016,10 @@ class PasswordApp(Gtk.Application):
         if checks:
             checks[0][0].grab_focus()
         self._direct_import_dialog = dialog
-        if self.demo and profiles:
+        if self.demo and rows:
             status.set_text(
-                f"Found {len(profiles)} browser profile{'s' if len(profiles) != 1 else ''} ready for direct import."
+                f"Found {len(rows)} browser profile{'s' if len(rows) != 1 else ''} ready for direct import."
             )
-
-    def _detect_profiles(self) -> None:
-        profiles = discover_browser_profiles(home=self._browser_home())
-        if not profiles:
-            self.import_status.set_text(
-                "No local browser profiles found. Export a CSV from Chrome or Firefox, then use Browse… to choose that file."
-            )
-            return
-        first = profiles[0]
-        self.browser_profile_path.set_text(first.profile_path)
-        names = ", ".join(f"{item.name} ({item.packaging})" for item in profiles[:6])
-        self.import_status.set_text(f"Detected profiles: {names}")
-        self._detected_profiles = profiles
-
-    def _import_profile(self) -> None:
-        path = self.browser_profile_path.get_text().strip()
-        profiles = getattr(self, "_detected_profiles", []) or discover_browser_profiles(home=self._browser_home())
-        match = next((item for item in profiles if item.profile_path == path), None)
-        if match is None and path:
-            from cyberdeck_passwords.vault.browser_profiles import BrowserProfile
-
-            family = "firefox" if (Path(path) / "logins.json").exists() else "chromium"
-            match = BrowserProfile("custom", family, "Custom profile", path)
-        if match is None:
-            self.import_status.set_text("Choose a browser profile folder with Browse… first.")
-            return
-        try:
-            result = import_from_profile(match)
-            self._apply_import_result(result)
-        except Exception as exc:
-            self.import_status.set_text(f"Profile import failed: {exc}")
 
     def _page_sync(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)

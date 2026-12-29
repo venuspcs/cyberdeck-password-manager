@@ -278,6 +278,36 @@ def list_import_profiles(home: Path | None = None) -> list[BrowserProfile]:
     return discover_browser_profiles(home=home)
 
 
+def picker_profile_rows(
+    profiles: list[BrowserProfile],
+) -> list[tuple[BrowserProfile, bool]]:
+    ordered = sorted(
+        profiles,
+        key=lambda profile: (
+            -int(profile.entry_count or 0),
+            profile.name.lower(),
+            (profile.profile_name or "").lower(),
+            profile.packaging,
+        ),
+    )
+    return [(profile, profile.entry_count > 0) for profile in ordered]
+
+
+def profile_from_folder(path: str | Path) -> BrowserProfile:
+    folder = Path(path)
+    family = "firefox" if (folder / "logins.json").exists() or (folder / "key4.db").exists() else "chromium"
+    profile = BrowserProfile(
+        "custom",
+        family,
+        "Custom profile",
+        str(folder),
+        "manual",
+        profile_name=folder.name,
+    )
+    profile.entry_count = count_profile_entries(profile)
+    return profile
+
+
 def import_firefox_logins_json(
     text: str,
     profile_path: str | None = None,
