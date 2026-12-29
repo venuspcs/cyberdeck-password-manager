@@ -40,6 +40,151 @@ from cyberdeck_passwords.vault.totp import totp_from_entry_secret
 from cyberdeck_passwords.version import APP_NAME, VERSION
 
 WHY_FREE = "https://www.veteranprepper.org/p/why-its-free.html"
+COMPACT_WIDTH = 900
+
+
+class PathField(Gtk.Overlay):
+    """Single-line path value that wraps so the full path stays visible."""
+
+    def __init__(self, placeholder: str = "") -> None:
+        super().__init__()
+        self.add_css_class("path-field")
+        self.set_hexpand(True)
+        self.view = Gtk.TextView()
+        self.view.set_wrap_mode(Gtk.WrapMode.CHAR)
+        self.view.set_accepts_tab(False)
+        self.view.set_hexpand(True)
+        self.view.set_top_margin(6)
+        self.view.set_bottom_margin(6)
+        self.view.set_left_margin(8)
+        self.view.set_right_margin(8)
+        self.view.add_css_class("path-field-view")
+        self.set_child(self.view)
+        self._hint = Gtk.Label(label=placeholder)
+        self._hint.add_css_class("muted")
+        self._hint.set_halign(Gtk.Align.START)
+        self._hint.set_valign(Gtk.Align.CENTER)
+        self._hint.set_margin_start(10)
+        self._hint.set_can_target(False)
+        self._hint.set_wrap(True)
+        self.add_overlay(self._hint)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._on_key)
+        self.view.add_controller(keys)
+        self._fit_pending = False
+        self._fit_retries = 0
+        self.view.get_buffer().connect("changed", self._on_text_changed)
+        self.connect("map", self._on_map)
+        self.connect("notify::width", lambda *_: self._queue_fit())
+        self.view.connect("notify::width", lambda *_: self._queue_fit())
+        self._sync_hint()
+
+    def _on_key(self, _controller, keyval, _keycode, _state) -> bool:
+        return keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+
+    def _on_text_changed(self, *_args) -> None:
+        self._sync_hint()
+        self._queue_fit()
+
+    def _sync_hint(self) -> None:
+        self._hint.set_visible(not self.get_text())
+
+    def _on_map(self, *_args) -> None:
+        self._queue_fit()
+        GLib.timeout_add(60, self._refit_once)
+        GLib.timeout_add(220, self._refit_once)
+
+    def _refit_once(self) -> bool:
+        self._queue_fit()
+        return False
+
+    def _queue_fit(self) -> None:
+        if self._fit_pending:
+            return
+        self._fit_pending = True
+        GLib.idle_add(self._fit_height)
+
+    def _wrap_width(self) -> int:
+        width = self.view.get_width()
+        if width <= 1:
+            width = self.get_width()
+        root = self.get_root()
+        if root is not None and root.get_width() > 1 and width > 1:
+            # A parent can stay wider than the window for a frame and clip the path.
+            width = min(width, max(48, root.get_width() - 16))
+        return width
+
+    def _fit_height(self) -> bool:
+        """Grow the field so a wrapped path stays fully visible."""
+        self._fit_pending = False
+        width = self._wrap_width()
+        if width <= 1:
+            if self._fit_retries < 8:
+                self._fit_retries += 1
+                GLib.timeout_add(40, self._refit_once)
+            return False
+        text = self.get_text() or " "
+        layout = self.view.create_pango_layout(text)
+        inner = max(8, width - self.view.get_left_margin() - self.view.get_right_margin())
+        layout.set_width(inner * Pango.SCALE)
+        layout.set_wrap(Pango.WrapMode.CHAR)
+        _pixel_w, pixel_h = layout.get_pixel_size()
+        height = pixel_h + self.view.get_top_margin() + self.view.get_bottom_margin() + 4
+        height = max(height, int(36 * read_text_scale()))
+        if self.view.get_size_request()[1] != height:
+            self.view.set_size_request(-1, height)
+        if self.get_size_request()[1] != height:
+            self.set_size_request(-1, height)
+        allocated = self.view.get_height()
+        if allocated > 1 and allocated + 1 < height and self._fit_retries < 8:
+            self._fit_retries += 1
+            GLib.timeout_add(40, self._refit_once)
+        else:
+            self._fit_retries = 0
+        return False
+
+    def get_text(self) -> str:
+        buf = self.view.get_buffer()
+        start, end = buf.get_bounds()
+        return buf.get_text(start, end, True).replace("\n", "")
+
+    def set_text(self, text: str) -> None:
+        self.view.get_buffer().set_text(text or "")
+        self._queue_fit()
+
+    def set_placeholder_text(self, text: str) -> None:
+        self._hint.set_text(text)
+        self._sync_hint()
+
+
+def layout_is_compact(width: int, forced: bool = False) -> bool:
+    return bool(forced) or (width > 1 and width < COMPACT_WIDTH)
+
+
+def compact_nav_uses_picker(scale: float | None = None) -> bool:
+    """At 200% text, a stacked compact nav hides the page. Use one page picker."""
+    value = read_text_scale() if scale is None else scale
+    return value >= 1.75
+
+
+def read_text_scale() -> float:
+    override = os.environ.get("CYBERDECK_TEXT_SCALE", "").strip()
+    if override:
+        try:
+            return max(1.0, float(override))
+        except ValueError:
+            return 1.0
+    try:
+        import subprocess
+
+        raw = subprocess.check_output(
+            ["gsettings", "get", "org.gnome.desktop.interface", "text-scaling-factor"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return max(1.0, float(raw))
+    except Exception:
+        return 1.0
 
 LIGHT = {
     "bg": "#F3F4F6",
@@ -113,7 +258,9 @@ class PasswordApp(Gtk.Application):
         super().__init__(application_id="org.cyberdeck.PasswordManager", flags=Gio.ApplicationFlags.FLAGS_NONE)
         self.demo = demo
         self.force_theme = theme
+        self.force_compact = compact
         self.compact = compact
+        self._layout_busy = False
         self.start_page = page or "vault"
         self.settings = load_settings()
         self.vault = Vault(default_vault_path() if not demo else Path("/tmp/cyberdeck-passwords-demo.kdbx"))
@@ -128,7 +275,10 @@ class PasswordApp(Gtk.Application):
         self.window.add_css_class("cdpw")
         if self.compact:
             self.window.add_css_class("compact")
-        self.window.set_default_size(480 if self.compact else 1280, 900 if self.compact else 860)
+        self.window.set_default_size(480 if self.compact else 1280, 800 if self.compact else 860)
+        self.window.set_size_request(320, 480)
+        self.window.connect("notify::default-width", self._on_window_width)
+        GLib.timeout_add(200, self._watch_window_width)
         self._apply_theme()
         if self.vault.path.exists() and self.vault.locked and not self.demo:
             self._show_unlock()
@@ -186,6 +336,15 @@ class PasswordApp(Gtk.Application):
         # Replace longer tokens first so @accent does not clobber @accentText/@accentSoft.
         for key, value in sorted(palette.items(), key=lambda item: len(item[0]), reverse=True):
             css = css.replace(f"@{key}", value)
+        scale = read_text_scale()
+        if scale > 1.01:
+            css += (
+                f"\nwindow.cdpw, window.cdpw * {{ font-size: {11 * scale:.1f}px; }}\n"
+                f"window.cdpw .title {{ font-size: {20 * scale:.1f}px; }}\n"
+                f"window.cdpw .subtitle, window.cdpw .muted {{ font-size: {13 * scale:.1f}px; }}\n"
+                f"window.cdpw .health-score {{ font-size: {32 * scale:.1f}px; }}\n"
+                f"window.cdpw button.why-free {{ font-size: {11 * scale:.1f}px; }}\n"
+            )
         self.provider.load_from_data(css.encode("utf-8"))
         display = Gdk.Display.get_default()
         if display is not None:
@@ -194,6 +353,33 @@ class PasswordApp(Gtk.Application):
         if gtk_settings is not None:
             gtk_settings.set_property("gtk-application-prefer-dark-theme", self._theme_name() == "dark")
         self._refresh_theme_button()
+
+    def _watch_window_width(self) -> bool:
+        if self.window is not None:
+            self._on_window_width(self.window, None)
+        return True
+
+    def _on_window_width(self, window, _pspec) -> None:
+        if self._layout_busy or self.vault.locked:
+            return
+        width = window.get_width()
+        want = layout_is_compact(width, self.force_compact)
+        if want == self.compact:
+            return
+        page = "vault"
+        if hasattr(self, "stack"):
+            page = self.stack.get_visible_child_name() or "vault"
+        self.compact = want
+        if want:
+            window.add_css_class("compact")
+        else:
+            window.remove_css_class("compact")
+        self.start_page = page
+        self._layout_busy = True
+        try:
+            self._show_main()
+        finally:
+            self._layout_busy = False
 
     def _refresh_theme_button(self) -> None:
         btn = getattr(self, "theme_btn", None)
@@ -206,6 +392,7 @@ class PasswordApp(Gtk.Application):
     def _clear(self) -> Gtk.Box:
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         root.add_css_class("cdpw-root")
+        root.set_overflow(Gtk.Overflow.HIDDEN)
         assert self.window is not None
         self.window.set_child(root)
         return root
@@ -229,6 +416,7 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label=APP_NAME)
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         sub = Gtk.Label(label="Unlock the local vault. Nothing leaves this computer.")
         sub.add_css_class("subtitle")
         sub.set_halign(Gtk.Align.START)
@@ -240,15 +428,13 @@ class PasswordApp(Gtk.Application):
         self.password_entry.set_property("placeholder-text", "Master password")
         self.password_entry.set_show_peek_icon(True)
         self.password_entry.connect("activate", lambda *_: self._unlock())
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         unlock_btn = Gtk.Button(label="Unlock")
         unlock_btn.add_css_class("primary")
         unlock_btn.connect("clicked", lambda *_: self._unlock())
         create_btn = Gtk.Button(label="Create vault")
         create_btn.add_css_class("secondary")
         create_btn.connect("clicked", lambda *_: self._create())
-        actions.append(unlock_btn)
-        actions.append(create_btn)
+        actions = self._button_grid([unlock_btn, create_btn], columns=2)
         box.append(title)
         box.append(sub)
         box.append(self.password_entry)
@@ -299,10 +485,12 @@ class PasswordApp(Gtk.Application):
         brand.add_css_class("title")
         brand.set_halign(Gtk.Align.START)
         brand.set_hexpand(True)
+        brand.set_wrap(True)
+        brand.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Search vault")
         self.search.set_hexpand(True)
-        self.search.set_size_request(140, -1)
+        self.search.set_size_request(72, -1)
         self.search.connect("search-changed", lambda *_: self._refresh_list())
         lock_btn = Gtk.Button(label="Lock")
         lock_btn.add_css_class("secondary")
@@ -322,20 +510,27 @@ class PasswordApp(Gtk.Application):
         menu_btn = Gtk.MenuButton()
         menu_btn.set_label("Menu")
         menu_btn.set_tooltip_text("App menu")
-        menu = Gio.Menu()
-        menu.append("Import Directly from Chrome/Firefox", "app.direct-import")
-        menu_btn.set_menu_model(menu)
-        action = Gio.SimpleAction.new("direct-import", None)
-        action.connect("activate", lambda *_: self._open_direct_import())
-        self.add_action(action)
+        menu_pop = Gtk.Popover()
+        menu_import = Gtk.Button(label="Import Directly from Chrome/Firefox")
+        menu_import.add_css_class("secondary")
+        self._keep_full_label(menu_import)
+        menu_import.connect("clicked", lambda *_: (menu_pop.popdown(), self._open_direct_import()))
+        menu_pop.set_child(menu_import)
+        menu_btn.set_popover(menu_pop)
+        self.menu_import_btn = menu_import
         if self.compact:
             toolbar.append(brand)
-            tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            tools.append(self.search)
-            tools.append(menu_btn)
-            tools.append(theme_btn)
-            tools.append(lock_btn)
-            toolbar.append(tools)
+            self.search.set_hexpand(True)
+            toolbar.append(self.search)
+            for btn in (menu_btn, theme_btn, lock_btn):
+                child = btn.get_child() if isinstance(btn, Gtk.Button) else None
+                if isinstance(btn, Gtk.MenuButton):
+                    child = btn.get_child()
+                if isinstance(child, Gtk.Label):
+                    child.set_wrap(True)
+                    child.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            tool_columns = 1 if read_text_scale() >= 1.75 else 3
+            toolbar.append(self._button_grid([menu_btn, theme_btn, lock_btn], columns=tool_columns, homogeneous=False))
             direct_btn.set_hexpand(True)
             toolbar.append(direct_btn)
         else:
@@ -347,9 +542,16 @@ class PasswordApp(Gtk.Application):
             toolbar.append(lock_btn)
         root.append(toolbar)
 
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL if not self.compact else Gtk.Orientation.VERTICAL)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.set_vexpand(True)
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL if not self.compact else Gtk.Orientation.VERTICAL)
+        content.set_vexpand(True)
+        content.set_hexpand(True)
+        content.set_halign(Gtk.Align.FILL)
+        content.set_overflow(Gtk.Overflow.HIDDEN)
         self.nav_buttons = {}
+        self.nav_drop = None
+        self._nav_sync = False
         nav_items = (
             ("vault", "Vault"),
             ("generator", "Generator"),
@@ -360,31 +562,57 @@ class PasswordApp(Gtk.Application):
             ("settings", "Settings"),
             ("about", "About"),
         )
-        if self.compact:
-            sidebar = Gtk.FlowBox()
-            sidebar.set_selection_mode(Gtk.SelectionMode.NONE)
-            sidebar.set_max_children_per_line(4)
-            sidebar.set_min_children_per_line(2)
+        self.nav_keys = [key for key, _label in nav_items]
+        if self.compact and compact_nav_uses_picker():
+            sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             sidebar.add_css_class("sidebar")
-            for key, label in nav_items:
+            page_label = Gtk.Label(label="Page")
+            page_label.set_halign(Gtk.Align.START)
+            page_label.add_css_class("muted")
+            drop = Gtk.DropDown.new_from_strings([label for _key, label in nav_items])
+            drop.set_hexpand(True)
+            drop.set_tooltip_text("Choose a page")
+            drop.connect("notify::selected", self._on_nav_drop)
+            sidebar.append(page_label)
+            sidebar.append(drop)
+            self.nav_drop = drop
+        elif self.compact:
+            sidebar = Gtk.Grid()
+            sidebar.set_column_spacing(4)
+            sidebar.set_row_spacing(4)
+            sidebar.set_column_homogeneous(True)
+            sidebar.add_css_class("sidebar")
+            nav_columns = 2
+            for index, (key, label) in enumerate(nav_items):
                 btn = Gtk.Button(label=label)
                 btn.add_css_class("nav-btn")
+                btn.set_hexpand(True)
+                self._wrap_button_label(btn)
                 btn.connect("clicked", lambda _b, k=key: self._show_page(k))
-                sidebar.append(btn)
+                sidebar.attach(btn, index % nav_columns, index // nav_columns, 1, 1)
                 self.nav_buttons[key] = btn
         else:
             sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             sidebar.add_css_class("sidebar")
+            sidebar.set_size_request(max(140, int(148 * read_text_scale())), -1)
             for key, label in nav_items:
                 btn = Gtk.Button(label=label)
                 btn.add_css_class("nav-btn")
+                self._wrap_button_label(btn)
                 btn.connect("clicked", lambda _b, k=key: self._show_page(k))
                 sidebar.append(btn)
                 self.nav_buttons[key] = btn
-        body.append(sidebar)
+        body.set_hexpand(True)
+        body.set_halign(Gtk.Align.FILL)
+        body.set_overflow(Gtk.Overflow.HIDDEN)
+        content.append(sidebar)
         self.stack = Gtk.Stack()
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
+        self.stack.set_halign(Gtk.Align.FILL)
+        self.stack.set_overflow(Gtk.Overflow.HIDDEN)
+        self.stack.set_vhomogeneous(False)
+        self.stack.set_hhomogeneous(False)
         self.stack.add_named(self._page_vault(), "vault")
         self.stack.add_named(self._page_generator(), "generator")
         self.stack.add_named(self._page_health(), "health")
@@ -393,19 +621,34 @@ class PasswordApp(Gtk.Application):
         self.stack.add_named(self._page_sync(), "sync")
         self.stack.add_named(self._page_settings(), "settings")
         self.stack.add_named(self._page_about(), "about")
-        body.append(self.stack)
-        root.append(body)
-
-        footer = Gtk.Box()
-        footer.set_margin_end(12)
-        footer.set_margin_bottom(8)
-        footer.set_margin_top(4)
-        spacer = Gtk.Box()
-        spacer.set_hexpand(True)
-        footer.append(spacer)
-        footer.append(self._why_button())
-        root.append(footer)
-        start = self.start_page if self.start_page in self.nav_buttons else "vault"
+        content.append(self.stack)
+        body.append(content)
+        body_scroll = Gtk.ScrolledWindow()
+        body_scroll.set_child(body)
+        body_scroll.set_vexpand(True)
+        body_scroll.set_hexpand(True)
+        body_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        body_scroll.set_propagate_natural_width(False)
+        body_scroll.set_propagate_natural_height(False)
+        body_scroll.set_min_content_width(80)
+        body_scroll.set_min_content_height(72)
+        body_scroll.set_overflow(Gtk.Overflow.HIDDEN)
+        viewport = body_scroll.get_child()
+        if viewport is not None:
+            viewport.set_overflow(Gtk.Overflow.HIDDEN)
+        self.body_scroll = body_scroll
+        root.append(body_scroll)
+        why_row = Gtk.Box()
+        why_row.add_css_class("footer")
+        why_row.set_margin_end(12)
+        why_row.set_margin_bottom(8)
+        why_row.set_margin_top(4)
+        why_spacer = Gtk.Box()
+        why_spacer.set_hexpand(True)
+        why_row.append(why_spacer)
+        why_row.append(self._why_button())
+        root.append(why_row)
+        start = self.start_page if self.start_page in self.nav_keys else "vault"
         if self.start_page == "direct-import":
             start = "import"
         self._show_page(start)
@@ -416,6 +659,13 @@ class PasswordApp(Gtk.Application):
         if first is not None:
             self.listbox.select_row(first)
 
+    def _on_nav_drop(self, dropdown: Gtk.DropDown, _pspec) -> None:
+        if self._nav_sync:
+            return
+        index = int(dropdown.get_selected())
+        if 0 <= index < len(self.nav_keys):
+            self._show_page(self.nav_keys[index])
+
     def _show_page(self, name: str) -> None:
         self.stack.set_visible_child_name(name)
         for key, btn in self.nav_buttons.items():
@@ -423,17 +673,25 @@ class PasswordApp(Gtk.Application):
                 btn.add_css_class("active")
             else:
                 btn.remove_css_class("active")
+        if self.nav_drop is not None and name in self.nav_keys:
+            index = self.nav_keys.index(name)
+            if int(self.nav_drop.get_selected()) != index:
+                self._nav_sync = True
+                try:
+                    self.nav_drop.set_selected(index)
+                finally:
+                    self._nav_sync = False
         if name == "health":
             self._refresh_health()
         if name == "cards":
             self._refresh_cards()
-        if name == "settings" and self.demo and hasattr(self, "settings_scroll"):
-            def _scroll_settings() -> bool:
+        if name == "settings" and hasattr(self, "settings_scroll"):
+            def _scroll_settings_top() -> bool:
                 adj = self.settings_scroll.get_vadjustment()
-                adj.set_value(max(0, adj.get_upper() - adj.get_page_size()))
+                adj.set_value(0)
                 return False
 
-            GLib.idle_add(_scroll_settings)
+            GLib.idle_add(_scroll_settings_top)
 
     def _page_vault(self) -> Gtk.Widget:
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL if not self.compact else Gtk.Orientation.VERTICAL)
@@ -451,6 +709,7 @@ class PasswordApp(Gtk.Application):
         scroll = Gtk.ScrolledWindow()
         scroll.set_child(self.listbox)
         scroll.set_vexpand(True)
+        self._shrink_scroll(scroll)
         left.append(scroll)
         self.empty_label = Gtk.Label(label="No entries match this search.")
         self.empty_label.add_css_class("banner-empty")
@@ -470,6 +729,7 @@ class PasswordApp(Gtk.Application):
         self.detail_title = Gtk.Label(label="Select an entry")
         self.detail_title.add_css_class("title")
         self.detail_title.set_halign(Gtk.Align.START)
+        self._wrap_label(self.detail_title)
         self.field_title = self._labeled_entry("Title")
         self.field_user = self._labeled_entry("Username")
         self.field_pass = self._labeled_entry("Password", password=True)
@@ -478,15 +738,15 @@ class PasswordApp(Gtk.Application):
         self.field_notes = Gtk.TextView()
         self.field_notes.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         notes_scroll = Gtk.ScrolledWindow()
-        notes_scroll.set_min_content_height(56)
+        notes_scroll.set_min_content_height(96 if read_text_scale() >= 1.75 else 56)
         notes_scroll.set_child(self.field_notes)
+        notes_scroll.set_propagate_natural_height(self.compact)
+        notes_scroll.set_propagate_natural_width(False)
+        if self.compact:
+            notes_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
         self.totp_label = Gtk.Label(label="")
         self.totp_label.add_css_class("subtitle")
         self.totp_label.set_halign(Gtk.Align.START)
-        actions = Gtk.Grid()
-        actions.set_column_spacing(8)
-        actions.set_row_spacing(8)
-        actions.set_hexpand(True)
         save_btn = Gtk.Button(label="Save")
         save_btn.add_css_class("primary")
         save_btn.connect("clicked", lambda *_: self._save_entry())
@@ -499,9 +759,8 @@ class PasswordApp(Gtk.Application):
         del_btn = Gtk.Button(label="Delete")
         del_btn.add_css_class("secondary")
         del_btn.connect("clicked", lambda *_: self._delete_entry())
-        for index, btn in enumerate((save_btn, copy_btn, totp_btn, del_btn)):
-            btn.set_hexpand(True)
-            actions.attach(btn, index % 2, index // 2, 1, 1)
+        action_columns = 1 if read_text_scale() >= 1.75 else 2
+        actions = self._button_grid([save_btn, copy_btn, totp_btn, del_btn], columns=action_columns)
         right.append(self.detail_title)
         right.append(self.field_title[0])
         right.append(self.field_user[0])
@@ -512,26 +771,78 @@ class PasswordApp(Gtk.Application):
         right.append(notes_scroll)
         right.append(self.totp_label)
         right.append(actions)
+        left.set_size_request(96, -1)
+        right.set_size_request(96, -1)
+        if self.compact:
+            # A vertical paned clips the entry list at large text sizes.
+            # Stack the list and the editor so the body scroller can reach both.
+            vault_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            vault_box.set_hexpand(True)
+            vault_box.append(left)
+            vault_box.append(right)
+            return vault_box
         right_scroll = Gtk.ScrolledWindow()
         right_scroll.set_child(right)
         right_scroll.set_hexpand(True)
         right_scroll.set_vexpand(True)
+        self._shrink_scroll(right_scroll)
+        paned.set_hexpand(True)
         paned.set_start_child(left)
         paned.set_end_child(right_scroll)
         paned.set_resize_start_child(True)
         paned.set_resize_end_child(True)
-        paned.set_shrink_end_child(False)
-        paned.set_position(280 if self.compact else 420)
-        left.set_size_request(240 if self.compact else 320, -1)
-        right.set_size_request(280 if self.compact else 420, -1)
+        paned.set_shrink_start_child(True)
+        paned.set_shrink_end_child(True)
+        paned.set_position(420)
         return paned
 
-    def _keep_full_label(self, button: Gtk.Button) -> None:
-        button.set_hexpand(False)
+    def _wrap_button_label(self, button: Gtk.Button) -> None:
         child = button.get_child()
         if isinstance(child, Gtk.Label):
             child.set_ellipsize(Pango.EllipsizeMode.NONE)
-            child.set_wrap(False)
+            child.set_wrap(True)
+            child.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            child.set_justify(Gtk.Justification.CENTER)
+
+    def _keep_full_label(self, button: Gtk.Button) -> None:
+        button.set_hexpand(True)
+        self._wrap_button_label(button)
+
+    def _wrap_label(self, label: Gtk.Label) -> Gtk.Label:
+        label.set_wrap(True)
+        label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_halign(Gtk.Align.START)
+        label.set_xalign(0)
+        return label
+
+    def _button_grid(self, widgets: list[Gtk.Widget], columns: int = 2, homogeneous: bool = True) -> Gtk.Grid:
+        grid = Gtk.Grid()
+        grid.set_column_spacing(8)
+        grid.set_row_spacing(8)
+        grid.set_column_homogeneous(homogeneous)
+        grid.set_hexpand(True)
+        for index, widget in enumerate(widgets):
+            widget.set_hexpand(True)
+            grid.attach(widget, index % columns, index // columns, 1, 1)
+        return grid
+
+    def _shrink_scroll(self, scroll: Gtk.ScrolledWindow) -> Gtk.ScrolledWindow:
+        scroll.set_propagate_natural_width(False)
+        scroll.set_min_content_width(80)
+        scroll.set_hexpand(True)
+        # Compact windows scroll the body as one column. Nested page scrollers
+        # keep a viewport taller than the visible body, which hides the last controls.
+        if self.compact:
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.NEVER)
+            scroll.set_propagate_natural_height(True)
+            scroll.set_min_content_height(0)
+            scroll.set_vexpand(False)
+        else:
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.set_propagate_natural_height(False)
+            scroll.set_min_content_height(72)
+            scroll.set_vexpand(True)
+        return scroll
 
     def _labeled_entry(self, label: str, password: bool = False):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -540,6 +851,9 @@ class PasswordApp(Gtk.Application):
         widget = Gtk.PasswordEntry() if password else Gtk.Entry()
         if password:
             widget.set_show_peek_icon(True)
+        widget.set_hexpand(True)
+        if hasattr(widget, "set_width_chars"):
+            widget.set_width_chars(8)
         box.append(lab)
         box.append(widget)
         return box, widget
@@ -565,6 +879,7 @@ class PasswordApp(Gtk.Application):
             box.add_css_class("entry-row")
             title = Gtk.Label(label=entry.title or "(untitled)")
             title.set_halign(Gtk.Align.START)
+            self._wrap_label(title)
             if entry.entry_type == "card":
                 meta_text = mask_card_number(card_from_entry(entry)["number"])
             else:
@@ -572,6 +887,7 @@ class PasswordApp(Gtk.Application):
             meta = Gtk.Label(label=meta_text)
             meta.add_css_class("muted")
             meta.set_halign(Gtk.Align.START)
+            self._wrap_label(meta)
             box.append(title)
             box.append(meta)
             row.set_child(box)
@@ -640,6 +956,7 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="Password generator")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         self.gen_output = Gtk.Entry()
         self.gen_output.set_editable(False)
         self.gen_strength = Gtk.Label(label="")
@@ -647,20 +964,18 @@ class PasswordApp(Gtk.Application):
         gen_btn = Gtk.Button(label="Generate password")
         gen_btn.add_css_class("primary")
         gen_btn.connect("clicked", lambda *_: self._generate(False))
+        self._keep_full_label(gen_btn)
         phrase_btn = Gtk.Button(label="Generate passphrase")
         phrase_btn.add_css_class("secondary")
         phrase_btn.connect("clicked", lambda *_: self._generate(True))
+        self._keep_full_label(phrase_btn)
         copy_btn = Gtk.Button(label="Copy")
         copy_btn.add_css_class("secondary")
         copy_btn.connect("clicked", lambda *_: copy_text(self.gen_output.get_text()))
         box.append(title)
         box.append(self.gen_output)
         box.append(self.gen_strength)
-        row = Gtk.Box(spacing=8)
-        row.append(gen_btn)
-        row.append(phrase_btn)
-        row.append(copy_btn)
-        box.append(row)
+        box.append(self._button_grid([gen_btn, phrase_btn, copy_btn], columns=1 if read_text_scale() >= 1.75 else 2))
         self._generate(False)
         return box
 
@@ -675,6 +990,7 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="Password health")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         self.health_score = Gtk.Label(label="")
         self.health_score.add_css_class("health-score")
         self.health_score.set_halign(Gtk.Align.START)
@@ -695,12 +1011,21 @@ class PasswordApp(Gtk.Application):
         lines = [f"{issue.kind}: {issue.title} — {issue.detail}" for issue in report.issues]
         self.health_list.set_text("\n".join(lines))
 
-    def _path_row(self, entry: Gtk.Entry, field_key: str) -> Gtk.Box:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    def _path_row(self, entry: PathField, field_key: str) -> Gtk.Box:
+        stacked = self.compact
+        row = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL if stacked else Gtk.Orientation.HORIZONTAL,
+            spacing=8,
+        )
         entry.set_hexpand(True)
         browse = Gtk.Button(label=PATH_FIELDS[field_key]["browse_label"])
         browse.add_css_class("secondary")
+        browse.add_css_class("browse")
         browse.set_tooltip_text(PATH_FIELDS[field_key]["title"])
+        browse.set_size_request(int(124 * read_text_scale()), -1)
+        browse.set_hexpand(stacked)
+        browse.set_halign(Gtk.Align.FILL if stacked else Gtk.Align.CENTER)
+        self._wrap_button_label(browse)
         browse.connect("clicked", lambda *_: choose_path(self.window, field_key, entry.set_text))
         row.append(entry)
         row.append(browse)
@@ -712,20 +1037,20 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="Payment Cards")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         help_l = Gtk.Label(label="Cards stay masked until you reveal or copy them. Clipboard copies clear automatically.")
-        help_l.set_wrap(True)
-        help_l.set_halign(Gtk.Align.START)
+        self._wrap_label(help_l)
         self.cards_list = Gtk.ListBox()
         self.cards_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.cards_list.connect("row-selected", self._on_card_select)
         scroll = Gtk.ScrolledWindow()
         scroll.set_min_content_height(140)
         scroll.set_child(self.cards_list)
+        self._shrink_scroll(scroll)
         self.card_detail = Gtk.Label(label="Select a card")
         self.card_detail.set_halign(Gtk.Align.START)
-        self.card_detail.set_wrap(True)
+        self._wrap_label(self.card_detail)
         self.card_reveal = False
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         reveal_btn = Gtk.Button(label="Reveal")
         reveal_btn.add_css_class("secondary")
         reveal_btn.connect("clicked", lambda *_: self._toggle_card_reveal())
@@ -738,13 +1063,11 @@ class PasswordApp(Gtk.Application):
         add_btn = Gtk.Button(label="Add card")
         add_btn.add_css_class("primary")
         add_btn.connect("clicked", lambda *_: self._add_demo_or_blank_card())
-        for btn in (reveal_btn, copy_num, copy_cvv, add_btn):
-            actions.append(btn)
         box.append(title)
         box.append(help_l)
         box.append(scroll)
         box.append(self.card_detail)
-        box.append(actions)
+        box.append(self._button_grid([reveal_btn, copy_num, copy_cvv, add_btn], columns=1 if read_text_scale() >= 1.75 else 2))
         self.selected_card: Entry | None = None
         return box
 
@@ -814,6 +1137,7 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="Import")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         help_l = Gtk.Label(
             label=(
                 "Import logins from Chrome and other Chromium browsers, Firefox and Firefox forks, "
@@ -823,9 +1147,8 @@ class PasswordApp(Gtk.Application):
         )
         help_l.set_wrap(True)
         help_l.set_halign(Gtk.Align.START)
-        self.import_kind = Gtk.DropDown.new_from_strings(["Logins and payment cards", "Logins only", "Payment cards only"])
-        self.import_path = Gtk.Entry()
-        self.import_path.set_placeholder_text("Path to export file")
+        self.import_kind = Gtk.DropDown.new_from_strings(["Logins and cards", "Logins only", "Cards only"])
+        self.import_path = PathField("Path to export file")
         self.import_source_password = Gtk.PasswordEntry()
         self.import_source_password.set_property("placeholder-text", "KeePass source password (if needed)")
         self.import_source_password.set_show_peek_icon(True)
@@ -844,11 +1167,12 @@ class PasswordApp(Gtk.Application):
         manual_btn = Gtk.Button(label="Choose a profile folder manually")
         manual_btn.add_css_class("secondary")
         manual_btn.connect("clicked", lambda *_: self._choose_profile_folder_manually())
+        self._keep_full_label(manual_btn)
         csv_label = Gtk.Label(
             label="CSV and file import is a fallback if a browser profile cannot be read. Use Browse… to choose that file."
         )
-        csv_label.set_halign(Gtk.Align.START)
         csv_label.add_css_class("muted")
+        self._wrap_label(csv_label)
         box.append(title)
         box.append(direct_btn)
         box.append(manual_btn)
@@ -862,6 +1186,7 @@ class PasswordApp(Gtk.Application):
         scroll = Gtk.ScrolledWindow()
         scroll.set_child(box)
         scroll.set_vexpand(True)
+        self._shrink_scroll(scroll)
         return scroll
 
     def _selected_import_mode(self) -> str:
@@ -920,59 +1245,93 @@ class PasswordApp(Gtk.Application):
         rows = picker_profile_rows(profiles)
         dialog = Gtk.Window(title="Import Directly from Chrome/Firefox", transient_for=self.window, modal=True)
         dialog.add_css_class("cdpw")
-        dialog.set_default_size(640, 520)
+        parent_width = self.window.get_width() if self.window is not None else 640
+        parent_height = self.window.get_height() if self.window is not None else 720
+        scale = read_text_scale()
+        dialog_height = 520 if scale < 1.75 else 860
+        dialog.set_default_size(max(280, min(640, parent_width - 16)), min(dialog_height, max(360, parent_height - 24)))
+        dialog.set_size_request(280, 320)
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         root.add_css_class("content")
         heading = Gtk.Label(label="Import Directly from Chrome/Firefox")
         heading.add_css_class("title")
-        heading.set_halign(Gtk.Align.START)
+        self._wrap_label(heading)
         help_l = Gtk.Label(
             label="Select the browser profiles to import. Cyberdeck decrypts saved logins directly. CSV export is only a fallback."
         )
-        help_l.set_wrap(True)
-        help_l.set_halign(Gtk.Align.START)
+        self._wrap_label(help_l)
         root.append(heading)
         root.append(help_l)
         checks: list[tuple[Gtk.CheckButton, object]] = []
         profile_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         if not rows:
             empty = Gtk.Label(label="No Chrome, Chromium, Brave, Edge, Firefox, or fork profiles were found.")
-            empty.set_wrap(True)
-            empty.set_halign(Gtk.Align.START)
+            self._wrap_label(empty)
             profile_box.append(empty)
         for profile, selected in rows:
             count_label = "entry" if profile.entry_count == 1 else "entries"
-            check = Gtk.CheckButton(
+            check = Gtk.CheckButton()
+            check.set_hexpand(True)
+            check.set_halign(Gtk.Align.FILL)
+            check_label = Gtk.Label(
                 label=(
                     f"{profile.name} · {profile.profile_name or 'Default'} · "
                     f"{profile.packaging} · {profile.entry_count} {count_label}"
                 )
             )
+            self._wrap_label(check_label)
+            check_label.set_hexpand(True)
+            check_label.set_wrap(True)
+            check_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            check_label.set_max_width_chars(18)
+            check.set_child(check_label)
             check.set_active(selected)
             checks.append((check, profile))
             profile_box.append(check)
+        profile_box.set_hexpand(True)
         profile_scroll = Gtk.ScrolledWindow()
         profile_scroll.set_child(profile_box)
         profile_scroll.set_vexpand(True)
-        profile_scroll.set_min_content_height(180)
+        profile_scroll.set_hexpand(True)
+        profile_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        profile_scroll.set_propagate_natural_width(False)
+        profile_scroll.set_propagate_natural_height(True)
+        profile_scroll.set_min_content_width(80)
+        # Keep every profile row reachable. A 72px floor hid Firefox and Brave at 200% text.
+        row_floor = 56 if read_text_scale() < 1.75 else 108
+        visible_rows = max(1, min(4, len(rows) or 1))
+        profile_scroll.set_min_content_height(row_floor * visible_rows)
+        profile_scroll.set_propagate_natural_height(True)
+        profile_scroll.set_max_content_height(row_floor * max(visible_rows, 4))
         root.append(profile_scroll)
         password = Gtk.PasswordEntry()
-        password.set_property("placeholder-text", "Firefox Primary Password (if set)")
+        password.set_property("placeholder-text", "Firefox password")
         password.set_show_peek_icon(True)
+        password.set_hexpand(True)
+        password.set_halign(Gtk.Align.FILL)
+        try:
+            password.set_property("width-chars", 8)
+        except Exception:
+            pass
         status = Gtk.Label(label="")
-        status.set_wrap(True)
-        status.set_halign(Gtk.Align.START)
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._wrap_label(status)
         import_btn = Gtk.Button(label="Import selected profiles")
         import_btn.add_css_class("primary")
+        self._keep_full_label(import_btn)
         close_btn = Gtk.Button(label="Close")
         close_btn.add_css_class("secondary")
-        actions.append(import_btn)
-        actions.append(close_btn)
         root.append(password)
         root.append(status)
-        root.append(actions)
-        dialog.set_child(root)
+        root.append(self._button_grid([import_btn, close_btn], columns=1 if read_text_scale() >= 1.75 else 2))
+        root.set_hexpand(True)
+        dialog_scroll = Gtk.ScrolledWindow()
+        dialog_scroll.set_child(root)
+        dialog_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        dialog_scroll.set_propagate_natural_width(False)
+        dialog_scroll.set_propagate_natural_height(True)
+        dialog_scroll.set_min_content_width(240)
+        dialog_scroll.set_min_content_height(280)
+        dialog.set_child(dialog_scroll)
 
         def do_import(*_args) -> None:
             selected = [profile for check, profile in checks if check.get_active()]
@@ -1027,6 +1386,7 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="Local-network sync")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         help_l = Gtk.Label(
             label="Pair a Cyberdeck OS Phone Edition device on this LAN with a QR code or 6-digit PIN. Sync stays on the local network. No cloud account."
         )
@@ -1075,30 +1435,32 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="Settings")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         theme_label = Gtk.Label(label="Appearance")
         theme_label.set_halign(Gtk.Align.START)
         self.theme_drop = Gtk.DropDown.new_from_strings(["system", "light", "dark"])
-        current = self.settings.get("theme", "system")
+        current = self.force_theme or self.settings.get("theme", "system")
         self.theme_drop.set_selected(["system", "light", "dark"].index(current) if current in {"system", "light", "dark"} else 0)
-        self.vault_path_entry = Gtk.Entry()
+        self.vault_path_entry = PathField()
         self.vault_path_entry.set_text(str(self.settings.get("vault_path") or self.vault.path))
-        self.keyfile_path_entry = Gtk.Entry()
+        self.keyfile_path_entry = PathField("Optional keyfile")
         self.keyfile_path_entry.set_text(str(self.settings.get("keyfile_path") or ""))
-        self.keyfile_path_entry.set_placeholder_text("Optional keyfile")
-        self.export_path_entry = Gtk.Entry()
+        self.export_path_entry = PathField("Backup / export path")
         self.export_path_entry.set_text(str(self.settings.get("export_path") or ""))
-        self.export_path_entry.set_placeholder_text("Backup / export path")
-        self.sync_folder_entry = Gtk.Entry()
+        self.sync_folder_entry = PathField("LAN sync folder")
         self.sync_folder_entry.set_text(str(self.settings.get("sync_folder") or ""))
-        self.sync_folder_entry.set_placeholder_text("LAN sync folder")
-        self.native_host_entry = Gtk.Entry()
+        self.native_host_entry = PathField()
         self.native_host_entry.set_text(str(self.settings.get("native_host") or "/usr/bin/cyberdeck-passwords-native-host"))
         browser_title = Gtk.Label(label="Browser Integration")
         browser_title.add_css_class("title")
         browser_title.set_halign(Gtk.Align.START)
+        self._wrap_label(browser_title)
         self.replace_switch = Gtk.Switch()
         self.replace_switch.set_active(bool(self.settings.get("replace_browser_passwords")))
-        self.replace_switch.set_halign(Gtk.Align.START)
+        self.replace_switch.set_halign(Gtk.Align.END)
+        self.replace_switch.set_valign(Gtk.Align.CENTER)
+        self.replace_switch.set_vexpand(False)
+        self.replace_switch.set_hexpand(False)
         replace_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         replace_label = Gtk.Label(label="Replace default browser password manager (when installed)")
         replace_label.set_wrap(True)
@@ -1120,12 +1482,17 @@ class PasswordApp(Gtk.Application):
         self.policy_status = Gtk.Label(label=policy["indicator"])
         self.policy_status.set_wrap(True)
         self.policy_status.set_halign(Gtk.Align.START)
-        self.policy_command = Gtk.Entry()
-        self.policy_command.set_text(policy["helper_command"])
-        self.policy_command.set_editable(False)
+        self.policy_command = Gtk.Label(label=policy["helper_command"])
+        self.policy_command.set_halign(Gtk.Align.START)
+        self.policy_command.set_selectable(True)
+        self.policy_command.set_wrap(True)
+        self.policy_command.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.policy_command.set_xalign(0)
+        self.policy_command.add_css_class("policy-command")
         copy_cmd = Gtk.Button(label="Copy policy helper command")
         copy_cmd.add_css_class("secondary")
         copy_cmd.connect("clicked", lambda *_: copy_text(self.policy_command.get_text()))
+        self._keep_full_label(copy_cmd)
         save = Gtk.Button(label="Save settings")
         save.add_css_class("primary")
         save.connect("clicked", lambda *_: self._save_settings())
@@ -1152,6 +1519,7 @@ class PasswordApp(Gtk.Application):
         scroll = Gtk.ScrolledWindow()
         scroll.set_child(box)
         scroll.set_vexpand(True)
+        self._shrink_scroll(scroll)
         self.settings_scroll = scroll
         return scroll
 
@@ -1187,6 +1555,7 @@ class PasswordApp(Gtk.Application):
         title = Gtk.Label(label="About")
         title.add_css_class("title")
         title.set_halign(Gtk.Align.START)
+        self._wrap_label(title)
         body = Gtk.Label(
             label=(
                 f"{APP_NAME} {VERSION} stores logins, TOTP codes, passkeys, Wi-Fi secrets, and SSH keys "

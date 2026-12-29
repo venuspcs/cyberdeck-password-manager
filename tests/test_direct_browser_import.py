@@ -44,7 +44,8 @@ def _write_chromium_login_db(profile: Path, password_blob: bytes, username: str 
 def test_gui_exposes_direct_chrome_firefox_import():
     app = (ROOT / "cyberdeck_passwords" / "gui" / "app.py").read_text(encoding="utf-8")
     assert app.count("Import Directly from Chrome/Firefox") >= 4
-    assert "app.direct-import" in app
+    assert "menu_import" in app
+    assert "_open_direct_import" in app
     assert "CheckButton" in app or "Gtk.CheckButton" in app
     assert "entry count" in app.lower() or "entries" in app
     assert "Primary Password" in app or "primary password" in app.lower()

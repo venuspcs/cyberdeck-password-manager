@@ -183,3 +183,10 @@ def test_copy_rules():
     assert "builds free, offline-first tools" in about
     assert "Help me keep this free - Sponsor Now" in readme
     assert "https://github.com/sponsors/venuspcs" in readme
+    assert "Payhip" not in readme
+    assert "org.cyberdeck.PasswordManager.flatpak" in readme
+    assert "cyberdeck-password-manager_1.0.0_amd64.deb" in readme
+    assert "cyberdeck-password-manager_1.0.0_arm64.deb" in readme
+    sponsor_at = readme.index("Help me keep this free - Sponsor Now")
+    install_at = readme.index("## Install")
+    assert sponsor_at < install_at

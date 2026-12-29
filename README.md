@@ -1,12 +1,14 @@
 # Cyberdeck Password Manager
 
+<p align="center">
+  <a href="https://github.com/sponsors/venuspcs"><img src="https://img.shields.io/badge/Help%20me%20keep%20this%20free%20-%20Sponsor%20Now-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Help me keep this free - Sponsor Now"></a>
+</p>
+
 **[Help me keep this free - Sponsor Now](https://github.com/sponsors/venuspcs)**
 
 Cyberdeck Password Manager is the offline-first password manager for Cyberdeck OS. It replaces KWallet and browser password managers with a local KeePass KDBX 4 vault, a freedesktop Secret Service daemon, a Manifest V3 browser extension, and local-network sync. It uses no cloud account and no telemetry.
 
 I'm a disabled Navy vet who builds free, offline-first tools.
-
-This repository stays private until Richard approves a public release. Do not publish packages or a web build before that approval.
 
 ## Features
 
@@ -22,12 +24,30 @@ This repository stays private until Richard approves a public release. Do not pu
 
 ## Install
 
+Cyberdeck Password Manager 1.0.0 installs on Linux.
+
+### Flatpak bundle
+
+```sh
+flatpak install --user ./org.cyberdeck.PasswordManager.flatpak
+flatpak run org.cyberdeck.PasswordManager
+```
+
+### Debian packages
+
+On amd64:
+
 ```sh
 sudo apt install ./cyberdeck-password-manager_1.0.0_amd64.deb
 cyberdeck-passwords-setup
 ```
 
-On arm64 Cyberdeck OS hardware, install `cyberdeck-password-manager_1.0.0_arm64.deb`.
+On arm64:
+
+```sh
+sudo apt install ./cyberdeck-password-manager_1.0.0_arm64.deb
+cyberdeck-passwords-setup
+```
 
 Open **Cyberdeck Password Manager** from the application menu, or run `cyberdeck-passwords gui`.
 

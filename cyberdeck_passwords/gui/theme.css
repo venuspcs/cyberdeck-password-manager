@@ -14,11 +14,17 @@ window.cdpw {
   color: @text;
 }
 
+.footer {
+  background-color: @bg;
+  border-top: 1px solid @border;
+  padding-top: 4px;
+}
+
 .sidebar {
   background-color: @surface;
   border-right: 1px solid @border;
   padding: 16px 12px;
-  min-width: 220px;
+  min-width: 140px;
 }
 
 .toolbar {
@@ -68,6 +74,10 @@ window.cdpw {
   color: @text;
 }
 
+window.cdpw .nav-btn label {
+  color: @text;
+}
+
 .nav-btn:hover {
   background-color: @hover;
 }
@@ -91,7 +101,20 @@ button.primary {
 
 button.primary.direct-import,
 .toolbar button.primary {
-  min-width: 280px;
+  min-width: 0;
+}
+
+window.cdpw.compact button.primary.direct-import,
+window.cdpw.compact .toolbar button.primary {
+  min-width: 0;
+}
+
+window.cdpw.compact .toolbar {
+  padding: 8px;
+}
+
+window.cdpw.compact .content {
+  padding: 8px;
 }
 
 button.primary label {
@@ -106,6 +129,16 @@ button.secondary {
   border-radius: 6px;
   padding: 8px 16px;
   min-height: 32px;
+}
+
+button.browse {
+  min-width: 124px;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+button.browse label {
+  color: @text;
 }
 
 button.secondary label {
@@ -132,6 +165,15 @@ window.cdpw.compact .sidebar {
   border-right: none;
   border-bottom: 1px solid @border;
   padding: 8px;
+}
+
+window.cdpw.compact .nav-btn {
+  padding: 8px 6px;
+}
+
+window.cdpw.compact button,
+window.cdpw.compact menubutton button {
+  padding: 8px 8px;
 }
 
 entry, passwordentry, searchentry, textview, dropdown {
@@ -163,9 +205,27 @@ row:selected, row:selected label {
   color: @text;
 }
 
-.focus-ring:focus, button:focus, entry:focus, .nav-btn:focus, checkbutton:focus, checkbutton:focus-visible {
-  outline: 2px solid @focus;
+.focus-ring:focus,
+button:focus,
+button:focus-visible,
+entry:focus,
+entry:focus-visible,
+searchentry:focus,
+searchentry:focus-visible,
+.nav-btn:focus,
+.nav-btn:focus-visible,
+checkbutton:focus,
+checkbutton:focus-visible,
+menubutton button:focus,
+menubutton button:focus-visible,
+dropdown:focus,
+dropdown:focus-visible {
+  outline: 3px solid @focus;
   outline-offset: 2px;
+}
+
+window.cdpw.compact dropdown {
+  min-height: 36px;
 }
 
 checkbutton {
@@ -176,6 +236,10 @@ checkbutton {
 
 checkbutton label {
   color: @text;
+}
+
+window.cdpw checkbutton {
+  min-width: 0;
 }
 
 checkbutton check {
@@ -227,4 +291,34 @@ menubutton button label {
 .health-score {
   font-size: 32px;
   font-weight: 700;
+}
+
+.policy-command {
+  color: @text;
+  background-color: @input;
+  border: 1px solid @border;
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.path-field {
+  background-color: @input;
+  border: 1px solid @border;
+  border-radius: 6px;
+  min-height: 36px;
+}
+
+.path-field textview {
+  min-height: 0;
+}
+
+.path-field textview,
+.path-field textview text {
+  background-color: transparent;
+  color: @text;
+}
+
+.path-field:focus-within {
+  outline: 2px solid @focus;
+  outline-offset: 2px;
 }
