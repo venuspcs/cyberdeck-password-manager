@@ -10,6 +10,8 @@ build/
 *.kdbx
 !fixtures/*.kdbx
 release-artifacts/
+packaging/flatpak/python-wheels/
+.flatpak-builder/
 *.pem
 *.key
 .env

@@ -73,7 +73,7 @@ Version: $VERSION
 Section: utils
 Priority: optional
 Architecture: $ARCH
-Depends: python3 (>= 3.10), python3-gi, python3-dbus, python3-cryptography, gir1.2-gtk-4.0
+Depends: python3 (>= 3.10), python3-gi, python3-dbus, python3-cryptography, gir1.2-gtk-4.0, gir1.2-secret-1, libnss3, libsecret-1-0
 Maintainer: VeteranPrepper <https://www.veteranprepper.org>
 Description: Offline-first password manager for Cyberdeck OS
 EOF
@@ -94,5 +94,12 @@ EOF
 
 build_one amd64
 build_one arm64
-( cd "$OUT" && sha256sum cyberdeck-password-manager_*.deb > SHA256SUMS )
+(
+  cd "$OUT"
+  if [ -f org.cyberdeck.PasswordManager.flatpak ]; then
+    sha256sum cyberdeck-password-manager_*.deb org.cyberdeck.PasswordManager.flatpak > SHA256SUMS
+  else
+    sha256sum cyberdeck-password-manager_*.deb > SHA256SUMS
+  fi
+)
 echo "Wrote packages to $OUT"

@@ -89,6 +89,11 @@ button.primary {
   font-weight: 600;
 }
 
+button.primary.direct-import,
+.toolbar button.primary {
+  min-width: 280px;
+}
+
 button.primary label {
   color: @accentText;
 }
@@ -158,9 +163,48 @@ row:selected, row:selected label {
   color: @text;
 }
 
-.focus-ring:focus, button:focus, entry:focus, .nav-btn:focus {
+.focus-ring:focus, button:focus, entry:focus, .nav-btn:focus, checkbutton:focus, checkbutton:focus-visible {
   outline: 2px solid @focus;
   outline-offset: 2px;
+}
+
+checkbutton {
+  color: @text;
+  min-height: 32px;
+  padding: 4px 0;
+}
+
+checkbutton label {
+  color: @text;
+}
+
+checkbutton check {
+  background-color: @input;
+  border: 2px solid @border;
+  border-radius: 4px;
+  min-width: 18px;
+  min-height: 18px;
+  color: @accentText;
+}
+
+checkbutton check:checked {
+  background-color: @accent;
+  border-color: @accent;
+  color: @accentText;
+}
+
+menubutton button {
+  background-image: none;
+  background-color: @surface;
+  color: @text;
+  border: 1px solid @border;
+  border-radius: 6px;
+  padding: 8px 16px;
+  min-height: 32px;
+}
+
+menubutton button label {
+  color: @text;
 }
 
 .status-ok { color: @ok; }

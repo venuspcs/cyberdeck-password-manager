@@ -12,7 +12,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Pango", "1.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from cyberdeck_passwords.browser_integration import (
     apply_browser_integration,
@@ -23,7 +24,12 @@ from cyberdeck_passwords.browser_integration import (
 from cyberdeck_passwords.gui.file_dialog import PATH_FIELDS, choose_path
 from cyberdeck_passwords.gui.theme import theme_toggle_label, theme_toggle_tooltip
 from cyberdeck_passwords.paths import default_vault_path, settings_path
-from cyberdeck_passwords.vault.browser_profiles import discover_browser_profiles, import_from_profile
+from cyberdeck_passwords.vault.browser_profiles import (
+    discover_browser_profiles,
+    import_from_profile,
+    import_selected_profiles,
+    list_import_profiles,
+)
 from cyberdeck_passwords.vault.cards import CARD_GROUP, card_from_entry, entry_from_card, mask_card_number
 from cyberdeck_passwords.vault.clipboard import copy_text
 from cyberdeck_passwords.vault.generator import GeneratorOptions, generate_password, strength_label
@@ -122,7 +128,7 @@ class PasswordApp(Gtk.Application):
         self.window.add_css_class("cdpw")
         if self.compact:
             self.window.add_css_class("compact")
-        self.window.set_default_size(480 if self.compact else 1100, 900 if self.compact else 860)
+        self.window.set_default_size(480 if self.compact else 1280, 900 if self.compact else 860)
         self._apply_theme()
         if self.vault.path.exists() and self.vault.locked and not self.demo:
             self._show_unlock()
@@ -144,7 +150,7 @@ class PasswordApp(Gtk.Application):
             "demo-password",
             kdf=KdfParams(uuid=ARGON2ID_UUID, iterations=2, memory=8 * 1024 * 1024, parallelism=1),
         )
-        samples = [
+        samples = [] if os.environ.get("CYBERDECK_DEMO_EMPTY") == "1" else [
             Entry(uuid=_new_uuid(), title="Mail", username="alex", password="CorrectHorseBattery!", url="https://mail.example", otp="JBSWY3DPEHPK3PXP", entry_type="login"),
             Entry(uuid=_new_uuid(), title="Bank", username="alex.navy", password="weak", url="https://bank.example", entry_type="login"),
             Entry(uuid=_new_uuid(), title="Home Wi-Fi", username="", password="cedar-lantern-frost", entry_type="wifi"),
@@ -294,8 +300,9 @@ class PasswordApp(Gtk.Application):
         brand.set_halign(Gtk.Align.START)
         brand.set_hexpand(True)
         self.search = Gtk.SearchEntry()
-        self.search.set_placeholder_text("Search logins, tags, folders")
+        self.search.set_placeholder_text("Search vault")
         self.search.set_hexpand(True)
+        self.search.set_size_request(140, -1)
         self.search.connect("search-changed", lambda *_: self._refresh_list())
         lock_btn = Gtk.Button(label="Lock")
         lock_btn.add_css_class("secondary")
@@ -306,16 +313,36 @@ class PasswordApp(Gtk.Application):
         theme_btn.set_hexpand(False)
         theme_btn.connect("clicked", lambda *_: self._cycle_theme())
         self.theme_btn = theme_btn
+        direct_btn = Gtk.Button(label="Import Directly from Chrome/Firefox")
+        direct_btn.add_css_class("primary")
+        direct_btn.set_tooltip_text("Import logins from installed Chrome, Chromium, Brave, Edge, Firefox, and forks")
+        direct_btn.connect("clicked", lambda *_: self._open_direct_import())
+        self._keep_full_label(direct_btn)
+        self.direct_import_btn = direct_btn
+        menu_btn = Gtk.MenuButton()
+        menu_btn.set_label("Menu")
+        menu_btn.set_tooltip_text("App menu")
+        menu = Gio.Menu()
+        menu.append("Import Directly from Chrome/Firefox", "app.direct-import")
+        menu_btn.set_menu_model(menu)
+        action = Gio.SimpleAction.new("direct-import", None)
+        action.connect("activate", lambda *_: self._open_direct_import())
+        self.add_action(action)
         if self.compact:
             toolbar.append(brand)
             tools = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             tools.append(self.search)
+            tools.append(menu_btn)
             tools.append(theme_btn)
             tools.append(lock_btn)
             toolbar.append(tools)
+            direct_btn.set_hexpand(True)
+            toolbar.append(direct_btn)
         else:
             toolbar.append(brand)
             toolbar.append(self.search)
+            toolbar.append(direct_btn)
+            toolbar.append(menu_btn)
             toolbar.append(theme_btn)
             toolbar.append(lock_btn)
         root.append(toolbar)
@@ -378,8 +405,13 @@ class PasswordApp(Gtk.Application):
         footer.append(spacer)
         footer.append(self._why_button())
         root.append(footer)
-        self._show_page(self.start_page if self.start_page in self.nav_buttons else "vault")
+        start = self.start_page if self.start_page in self.nav_buttons else "vault"
+        if self.start_page == "direct-import":
+            start = "import"
+        self._show_page(start)
         self._refresh_list()
+        if self.start_page == "direct-import":
+            GLib.idle_add(lambda: (self._open_direct_import(), False)[1])
         first = self.listbox.get_row_at_index(0)
         if first is not None:
             self.listbox.select_row(first)
@@ -422,7 +454,16 @@ class PasswordApp(Gtk.Application):
         left.append(scroll)
         self.empty_label = Gtk.Label(label="No entries match this search.")
         self.empty_label.add_css_class("banner-empty")
+        self.empty_label.set_wrap(True)
+        self.empty_label.set_halign(Gtk.Align.START)
         left.append(self.empty_label)
+        self.empty_import_btn = Gtk.Button(label="Import Directly from Chrome/Firefox")
+        self.empty_import_btn.add_css_class("primary")
+        self.empty_import_btn.set_hexpand(True)
+        self.empty_import_btn.set_tooltip_text("Import logins from installed browsers without exporting a CSV")
+        self.empty_import_btn.connect("clicked", lambda *_: self._open_direct_import())
+        self._keep_full_label(self.empty_import_btn)
+        left.append(self.empty_import_btn)
 
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         right.add_css_class("content")
@@ -442,7 +483,10 @@ class PasswordApp(Gtk.Application):
         self.totp_label = Gtk.Label(label="")
         self.totp_label.add_css_class("subtitle")
         self.totp_label.set_halign(Gtk.Align.START)
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        actions = Gtk.Grid()
+        actions.set_column_spacing(8)
+        actions.set_row_spacing(8)
+        actions.set_hexpand(True)
         save_btn = Gtk.Button(label="Save")
         save_btn.add_css_class("primary")
         save_btn.connect("clicked", lambda *_: self._save_entry())
@@ -455,8 +499,9 @@ class PasswordApp(Gtk.Application):
         del_btn = Gtk.Button(label="Delete")
         del_btn.add_css_class("secondary")
         del_btn.connect("clicked", lambda *_: self._delete_entry())
-        for btn in (save_btn, copy_btn, totp_btn, del_btn):
-            actions.append(btn)
+        for index, btn in enumerate((save_btn, copy_btn, totp_btn, del_btn)):
+            btn.set_hexpand(True)
+            actions.attach(btn, index % 2, index // 2, 1, 1)
         right.append(self.detail_title)
         right.append(self.field_title[0])
         right.append(self.field_user[0])
@@ -474,8 +519,19 @@ class PasswordApp(Gtk.Application):
         paned.set_start_child(left)
         paned.set_end_child(right_scroll)
         paned.set_resize_start_child(True)
-        paned.set_position(280 if self.compact else 360)
+        paned.set_resize_end_child(True)
+        paned.set_shrink_end_child(False)
+        paned.set_position(280 if self.compact else 420)
+        left.set_size_request(240 if self.compact else 320, -1)
+        right.set_size_request(280 if self.compact else 420, -1)
         return paned
+
+    def _keep_full_label(self, button: Gtk.Button) -> None:
+        button.set_hexpand(False)
+        child = button.get_child()
+        if isinstance(child, Gtk.Label):
+            child.set_ellipsize(Pango.EllipsizeMode.NONE)
+            child.set_wrap(False)
 
     def _labeled_entry(self, label: str, password: bool = False):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -496,7 +552,13 @@ class PasswordApp(Gtk.Application):
             child = nxt
         query = self.search.get_text() if hasattr(self, "search") else ""
         entries = self.vault.search(query=query)
-        self.empty_label.set_visible(len(entries) == 0)
+        empty = len(entries) == 0
+        self.empty_label.set_visible(empty)
+        if hasattr(self, "empty_import_btn"):
+            vault_empty = len(self.vault.entries()) == 0
+            self.empty_import_btn.set_visible(vault_empty)
+            if vault_empty:
+                self.empty_label.set_text("This vault is empty. Import Directly from Chrome/Firefox to get started.")
         for entry in entries:
             row = Gtk.ListBoxRow()
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -779,10 +841,20 @@ class PasswordApp(Gtk.Application):
         import_profile_btn.add_css_class("secondary")
         import_profile_btn.connect("clicked", lambda *_: self._import_profile())
         btn = Gtk.Button(label="Import file")
-        btn.add_css_class("primary")
+        btn.add_css_class("secondary")
         btn.connect("clicked", lambda *_: self._do_import())
+        direct_btn = Gtk.Button(label="Import Directly from Chrome/Firefox")
+        direct_btn.add_css_class("primary")
+        direct_btn.connect("clicked", lambda *_: self._open_direct_import())
+        self._keep_full_label(direct_btn)
+        direct_btn.set_hexpand(True)
+        csv_label = Gtk.Label(label="CSV and file import is a fallback if a browser profile cannot be read.")
+        csv_label.set_halign(Gtk.Align.START)
+        csv_label.add_css_class("muted")
         box.append(title)
+        box.append(direct_btn)
         box.append(help_l)
+        box.append(csv_label)
         box.append(self.import_kind)
         box.append(self._path_row(self.import_path, "import_file"))
         box.append(self.import_source_password)
@@ -830,8 +902,117 @@ class PasswordApp(Gtk.Application):
         except Exception as exc:
             self.import_status.set_text(f"Import failed: {exc}")
 
+    def _browser_home(self) -> Path:
+        override = os.environ.get("CYBERDECK_PASSWORDS_HOME")
+        return Path(override) if override else Path.home()
+
+    def _open_direct_import(self) -> None:
+        profiles = list_import_profiles(home=self._browser_home())
+        dialog = Gtk.Window(title="Import Directly from Chrome/Firefox", transient_for=self.window, modal=True)
+        dialog.add_css_class("cdpw")
+        dialog.set_default_size(640, 520)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root.add_css_class("content")
+        heading = Gtk.Label(label="Import Directly from Chrome/Firefox")
+        heading.add_css_class("title")
+        heading.set_halign(Gtk.Align.START)
+        help_l = Gtk.Label(
+            label="Select the browser profiles to import. Cyberdeck decrypts saved logins directly. CSV export is only a fallback."
+        )
+        help_l.set_wrap(True)
+        help_l.set_halign(Gtk.Align.START)
+        root.append(heading)
+        root.append(help_l)
+        checks: list[tuple[Gtk.CheckButton, object]] = []
+        profile_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        if not profiles:
+            empty = Gtk.Label(label="No Chrome, Chromium, Brave, Edge, Firefox, or fork profiles were found.")
+            empty.set_wrap(True)
+            empty.set_halign(Gtk.Align.START)
+            profile_box.append(empty)
+        for profile in profiles:
+            count_label = "entry" if profile.entry_count == 1 else "entries"
+            check = Gtk.CheckButton(
+                label=(
+                    f"{profile.name} · {profile.profile_name or 'Default'} · "
+                    f"{profile.packaging} · {profile.entry_count} {count_label}"
+                )
+            )
+            check.set_active(True)
+            checks.append((check, profile))
+            profile_box.append(check)
+        profile_scroll = Gtk.ScrolledWindow()
+        profile_scroll.set_child(profile_box)
+        profile_scroll.set_vexpand(True)
+        profile_scroll.set_min_content_height(180)
+        root.append(profile_scroll)
+        password = Gtk.PasswordEntry()
+        password.set_property("placeholder-text", "Firefox Primary Password (if set)")
+        password.set_show_peek_icon(True)
+        status = Gtk.Label(label="")
+        status.set_wrap(True)
+        status.set_halign(Gtk.Align.START)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        import_btn = Gtk.Button(label="Import selected profiles")
+        import_btn.add_css_class("primary")
+        close_btn = Gtk.Button(label="Close")
+        close_btn.add_css_class("secondary")
+        actions.append(import_btn)
+        actions.append(close_btn)
+        root.append(password)
+        root.append(status)
+        root.append(actions)
+        dialog.set_child(root)
+
+        def do_import(*_args) -> None:
+            selected = [profile for check, profile in checks if check.get_active()]
+            if not selected:
+                status.set_text("Select at least one browser profile.")
+                return
+            try:
+                summary = import_selected_profiles(
+                    self.vault,
+                    selected,
+                    primary_password=password.get_text() or None,
+                )
+            except Exception as exc:
+                status.set_text(f"Direct import failed: {exc}")
+                return
+            if summary.needs_primary_password:
+                status.set_text("This Firefox profile uses a Primary Password. Enter it and import again.")
+                password.grab_focus()
+                self._refresh_list()
+                self._refresh_cards()
+                return
+            status.set_text(summary.message)
+            self.import_status.set_text(summary.message)
+            self._refresh_list()
+            self._refresh_cards()
+
+        import_btn.connect("clicked", do_import)
+        close_btn.connect("clicked", lambda *_: dialog.close())
+        dialog.set_default_widget(import_btn)
+        key = Gtk.EventControllerKey()
+
+        def on_key(_controller, keyval, _keycode, _state):
+            if keyval == Gdk.KEY_Escape:
+                dialog.close()
+                return True
+            return False
+
+        key.connect("key-pressed", on_key)
+        dialog.add_controller(key)
+        dialog.present()
+        if checks:
+            checks[0][0].grab_focus()
+        self._direct_import_dialog = dialog
+        if self.demo and profiles:
+            status.set_text(
+                f"Found {len(profiles)} browser profile{'s' if len(profiles) != 1 else ''} ready for direct import."
+            )
+
     def _detect_profiles(self) -> None:
-        profiles = discover_browser_profiles()
+        profiles = discover_browser_profiles(home=self._browser_home())
         if not profiles:
             self.import_status.set_text(
                 "No local browser profiles found. Export a CSV from Chrome or Firefox, then use Browse… to choose that file."
@@ -845,7 +1026,7 @@ class PasswordApp(Gtk.Application):
 
     def _import_profile(self) -> None:
         path = self.browser_profile_path.get_text().strip()
-        profiles = getattr(self, "_detected_profiles", []) or discover_browser_profiles()
+        profiles = getattr(self, "_detected_profiles", []) or discover_browser_profiles(home=self._browser_home())
         match = next((item for item in profiles if item.profile_path == path), None)
         if match is None and path:
             from cyberdeck_passwords.vault.browser_profiles import BrowserProfile

@@ -19,6 +19,9 @@ class ImportResult:
     cards: list[Entry] = field(default_factory=list)
     source: str = ""
     guidance: str = ""
+    failed: int = 0
+    skipped: int = 0
+    needs_primary_password: bool = False
 
     @property
     def entries(self) -> list[Entry]:
