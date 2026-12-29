@@ -24,13 +24,14 @@ I'm a disabled Navy vet who builds free, offline-first tools.
 
 ## Install
 
-Cyberdeck Password Manager 1.0.0 installs on Linux.
+Cyberdeck Password Manager 1.0.0 installs on Linux (x86_64 and ARM64). Download the files from the [Cyberdeck Password Manager 1.0.0 release](https://github.com/venuspcs/cyberdeck-password-manager/releases/tag/v1.0.0).
 
 ### Flatpak bundle
 
 On amd64 / x86_64:
 
 ```sh
+curl -LO https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/org.cyberdeck.PasswordManager.flatpak
 flatpak install --user ./org.cyberdeck.PasswordManager.flatpak
 flatpak run org.cyberdeck.PasswordManager
 ```
@@ -38,15 +39,19 @@ flatpak run org.cyberdeck.PasswordManager
 On arm64 / aarch64:
 
 ```sh
+curl -LO https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/org.cyberdeck.PasswordManager-aarch64.flatpak
 flatpak install --user ./org.cyberdeck.PasswordManager-aarch64.flatpak
 flatpak run org.cyberdeck.PasswordManager
 ```
+
+The Flatpak uses the GNOME 50 runtime. Flatpak offers to install it from Flathub when it is missing.
 
 ### Debian packages
 
 On amd64:
 
 ```sh
+curl -LO https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/cyberdeck-password-manager_1.0.0_amd64.deb
 sudo apt install ./cyberdeck-password-manager_1.0.0_amd64.deb
 cyberdeck-passwords-setup
 ```
@@ -54,11 +59,23 @@ cyberdeck-passwords-setup
 On arm64:
 
 ```sh
+curl -LO https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/cyberdeck-password-manager_1.0.0_arm64.deb
 sudo apt install ./cyberdeck-password-manager_1.0.0_arm64.deb
 cyberdeck-passwords-setup
 ```
 
 Open **Cyberdeck Password Manager** from the application menu, or run `cyberdeck-passwords gui`.
+
+### Checksums (SHA-256)
+
+| File | SHA-256 |
+| --- | --- |
+| [org.cyberdeck.PasswordManager.flatpak](https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/org.cyberdeck.PasswordManager.flatpak) (x86_64) | `1b0b229daa27c2cce6c2e1a5f3377cc62e6e0521a8873c6339c7c51edea92ecb` |
+| [org.cyberdeck.PasswordManager-aarch64.flatpak](https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/org.cyberdeck.PasswordManager-aarch64.flatpak) (aarch64) | `87a32fa14d9857cb495f4e2f153a07bd1f9c2bfd6874d9d8b5e3c518c819c627` |
+| [cyberdeck-password-manager_1.0.0_amd64.deb](https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/cyberdeck-password-manager_1.0.0_amd64.deb) | `d653ee843e8fa98b30cc18ec4eb755f36d087b30aa11b397aef80e3160d47277` |
+| [cyberdeck-password-manager_1.0.0_arm64.deb](https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/cyberdeck-password-manager_1.0.0_arm64.deb) | `630f3b78f79250275acde5d460d588c9560f3d68819dbdd6969122ea6bf1798f` |
+
+Download [SHA256SUMS](https://github.com/venuspcs/cyberdeck-password-manager/releases/download/v1.0.0/SHA256SUMS) and run `sha256sum -c SHA256SUMS` in the download folder to check every file.
 
 ## Develop
 
