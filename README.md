@@ -28,8 +28,17 @@ Cyberdeck Password Manager 1.0.0 installs on Linux.
 
 ### Flatpak bundle
 
+On amd64 / x86_64:
+
 ```sh
 flatpak install --user ./org.cyberdeck.PasswordManager.flatpak
+flatpak run org.cyberdeck.PasswordManager
+```
+
+On arm64 / aarch64:
+
+```sh
+flatpak install --user ./org.cyberdeck.PasswordManager-aarch64.flatpak
 flatpak run org.cyberdeck.PasswordManager
 ```
 

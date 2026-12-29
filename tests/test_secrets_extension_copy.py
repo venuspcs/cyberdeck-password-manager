@@ -185,6 +185,7 @@ def test_copy_rules():
     assert "https://github.com/sponsors/venuspcs" in readme
     assert "Payhip" not in readme
     assert "org.cyberdeck.PasswordManager.flatpak" in readme
+    assert "org.cyberdeck.PasswordManager-aarch64.flatpak" in readme
     assert "cyberdeck-password-manager_1.0.0_amd64.deb" in readme
     assert "cyberdeck-password-manager_1.0.0_arm64.deb" in readme
     sponsor_at = readme.index("Help me keep this free - Sponsor Now")
